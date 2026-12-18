@@ -4,7 +4,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 import { answer, buildSystem, type ToolHandlers } from "./assistant";
-import { ChainExhausted, parseChain, withFallback, type Engine } from "./engine";
+import { ChainExhausted, parseChain, withFallback, type Engine, type WorkersAiBinding } from "./engine";
 import { isPlainText, isSupported, MAX_SHEET_CHARS, reviewSheet, rewriteAsSheet, type SourceFile } from "./ingest";
 import { scheduleOf, Store, type DeliveryRow, type DocumentRow } from "./store";
 import { Telegram, TelegramError, type TgCallbackQuery, type TgMessage, type TgUpdate, type TgUser } from "./telegram";
@@ -18,6 +18,8 @@ export interface Env {
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_WEBHOOK_SECRET?: string;
   GEMINI_API_KEY?: string;
+  /** Cloudflare's own models, in the bot's account. Present when the Worker is deployed with the "ai" binding. */
+  AI?: Ai;
   /** Lets family members and carers in. Travels inside invite links. */
   JOIN_CODE: string;
   /** Makes its holder the owner: uploads documents, sees who is connected, gets alerts. */
@@ -156,6 +158,10 @@ export class FamilyBot extends DurableObject<Env> {
     this.tg = env.TELEGRAM_BOT_TOKEN ? new Telegram(env.TELEGRAM_BOT_TOKEN) : null;
   }
 
+  private engines(spec: string): Engine[] {
+    return parseChain(spec, { GEMINI_API_KEY: this.env.GEMINI_API_KEY, AI: this.env.AI as unknown as WorkersAiBinding | undefined });
+  }
+
   private get tz(): string {
     return this.env.TIMEZONE || "Asia/Jerusalem";
   }
@@ -245,7 +251,7 @@ export class FamilyBot extends DurableObject<Env> {
     this.store.addMessage(chatId, "user", userText, now);
 
     const tools = canRemind ? this.reminderTools(chatId, sender) : null;
-    const engines = parseChain(this.env.MODEL_CHAIN, this.env);
+    const engines = this.engines(this.env.MODEL_CHAIN);
     try {
       const { value, engine } = await withFallback(engines, now + LIMITS.answerDeadline, LIMITS.answerAttempt, (e, timeoutMs) =>
         answer({ engine: e, system: this.system(canRemind), history, userText, handlers: tools?.handlers ?? null, timeoutMs }),
@@ -525,21 +531,31 @@ export class FamilyBot extends DurableObject<Env> {
     return this.ingestQueue;
   }
 
-  private async loadSource(doc: DocumentRow): Promise<SourceFile> {
+  /** `asIs`: a text file, used exactly as written. Otherwise the content still has to be rewritten into a sheet. */
+  private async loadSource(doc: DocumentRow): Promise<{ source: SourceFile; asIs: boolean }> {
     const parts = doc.tg_file_id && this.tg ? [await this.tg.downloadFile(doc.tg_file_id)] : this.store.readChunks(doc.id);
     if (!parts.length) throw new Error("source_missing");
     // Telegram's stated size can be missing; the real size is checked here.
-    if (parts.reduce((n, p) => n + p.byteLength, 0) > LIMITS.uploadBytes) throw new Error("source_too_big");
-    if (isPlainText(doc.source_mime, doc.source_name)) {
-      const bytes = new Uint8Array(parts.reduce((n, p) => n + p.byteLength, 0));
-      let at = 0;
-      for (const p of parts) {
-        bytes.set(new Uint8Array(p), at);
-        at += p.byteLength;
-      }
-      return { name: doc.source_name, mime: doc.source_mime, text: new TextDecoder().decode(bytes) };
+    const size = parts.reduce((n, p) => n + p.byteLength, 0);
+    if (size > LIMITS.uploadBytes) throw new Error("source_too_big");
+    const bytes = new Uint8Array(size);
+    let at = 0;
+    for (const p of parts) {
+      bytes.set(new Uint8Array(p), at);
+      at += p.byteLength;
     }
-    return { name: doc.source_name, mime: "application/pdf", base64: toBase64(parts) };
+    if (isPlainText(doc.source_mime, doc.source_name)) {
+      return { source: { name: doc.source_name, mime: doc.source_mime, text: new TextDecoder().decode(bytes) }, asIs: true };
+    }
+    if (this.env.AI) {
+      // Cloudflare's models read text only, so the PDF's text is pulled out first, in the same account.
+      const converted = await this.env.AI.toMarkdown([{ name: doc.source_name, blob: new Blob([bytes], { type: "application/pdf" }) }]);
+      const first = (Array.isArray(converted) ? converted[0] : converted) as { data?: string } | undefined;
+      const raw = String(first?.data ?? "");
+      const contents = raw.indexOf("## Contents");
+      return { source: { name: doc.source_name, mime: "application/pdf", text: (contents >= 0 ? raw.slice(contents) : raw).trim() }, asIs: false };
+    }
+    return { source: { name: doc.source_name, mime: "application/pdf", base64: toBase64(parts) }, asIs: false };
   }
 
   private async processDocument(doc: DocumentRow): Promise<void> {
@@ -551,15 +567,16 @@ export class FamilyBot extends DurableObject<Env> {
     };
 
     let source: SourceFile;
+    let asIs: boolean;
     try {
-      source = await this.loadSource(doc);
+      ({ source, asIs } = await this.loadSource(doc));
     } catch (err) {
       return fail(String(err), "לא הצלחתי לקרוא את הקובץ. נסו להעלות אותו שוב.");
     }
 
     // A text file is the owner's own wording: it is used as written, with nothing to mistranscribe.
-    if (source.text !== undefined) {
-      const sheet = source.text.trim();
+    if (asIs) {
+      const sheet = (source.text ?? "").trim();
       if (!sheet) return fail("empty", "הקובץ ריק.");
       if (sheet.length > MAX_SHEET_CHARS) return fail("too_long", "הקובץ ארוך מדי.");
       const fits = this.store.activeChars(doc.id) + sheet.length <= LIMITS.activeChars;
@@ -568,7 +585,8 @@ export class FamilyBot extends DurableObject<Env> {
       return;
     }
 
-    const engines = parseChain(this.env.INGEST_CHAIN, this.env);
+    if (source.text !== undefined && !source.text.trim()) return fail("no_text", "לא הצלחתי לחלץ טקסט מהקובץ. אם זה PDF סרוק, אפשר להדביק את הטקסט ישירות בעמוד הניהול.");
+    const engines = this.engines(this.env.INGEST_CHAIN);
     let sheet: string;
     let engine: Engine;
     try {
@@ -682,7 +700,7 @@ export class FamilyBot extends DurableObject<Env> {
       sessions: this.store.webSessions().map((s) => ({ id: s.id, name: s.name, role: s.role, lastSeen: s.last_seen, self: s.id === me.id })),
       events: this.store.recentEvents(15),
       chars: { active: this.store.activeChars(), limit: LIMITS.activeChars },
-      engines: { answer: parseChain(this.env.MODEL_CHAIN, this.env).map((e) => e.id), ingest: parseChain(this.env.INGEST_CHAIN, this.env).map((e) => e.id) },
+      engines: { answer: this.engines(this.env.MODEL_CHAIN).map((e) => e.id), ingest: this.engines(this.env.INGEST_CHAIN).map((e) => e.id) },
       telegram: this.tg !== null,
       limits: { uploadBytes: LIMITS.uploadBytes },
     };
@@ -700,6 +718,20 @@ export class FamilyBot extends DurableObject<Env> {
     const slice = 1024 * 1024;
     for (let seq = 0; seq * slice < data.byteLength; seq++) this.store.addChunk(id, seq, data.slice(seq * slice, (seq + 1) * slice));
     await this.ctx.storage.setAlarm(now);
+    return { ok: true };
+  }
+
+  /** Text the owner typed or pasted: used as written, ready at once. */
+  async adminAddText(token: string, title: string, text: string): Promise<{ ok: boolean; error?: string }> {
+    if (!(await this.admin(token))) return { ok: false, error: "forbidden" };
+    const sheet = text.trim();
+    if (!sheet) return { ok: false, error: "הטקסט ריק." };
+    if (sheet.length > MAX_SHEET_CHARS) return { ok: false, error: "הטקסט ארוך מדי." };
+    if (this.store.documents().length >= LIMITS.documents) return { ok: false, error: TEXT.docTooMany };
+    const now = Date.now();
+    const name = cleanTitle(title);
+    const id = this.store.createDocument({ title: name, name: `${name}.txt`, mime: "text/plain", bytes: sheet.length, now });
+    this.store.documentReady(id, sheet, "", null, this.store.activeChars(id) + sheet.length <= LIMITS.activeChars, now);
     return { ok: true };
   }
 

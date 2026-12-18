@@ -221,14 +221,124 @@ export class GeminiEngine implements Engine {
   }
 }
 
+// --- Cloudflare Workers AI (runs in the bot's own account; no key, no payment method) ----
+
+/** The part of the platform's AI binding this engine uses. */
+export interface WorkersAiBinding {
+  run(model: string, input: Record<string, unknown>): Promise<unknown>;
+}
+
+interface ChatMessage {
+  role: "system" | "user" | "assistant" | "tool";
+  content: string;
+  tool_calls?: { id: string; type: "function"; function: { name: string; arguments: string } }[];
+  tool_call_id?: string;
+  name?: string;
+}
+
+function parseArguments(raw: unknown): Record<string, unknown> {
+  if (raw && typeof raw === "object") return raw as Record<string, unknown>;
+  try {
+    const value = JSON.parse(String(raw ?? "{}")) as unknown;
+    return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export class WorkersAiEngine implements Engine {
+  readonly id: string;
+
+  constructor(
+    private readonly model: string,
+    private readonly ai: WorkersAiBinding,
+    readonly weak: boolean,
+  ) {
+    this.id = `workers-ai:${model}`;
+  }
+
+  private toMessages(system: string, turns: Turn[]): ChatMessage[] {
+    const messages: ChatMessage[] = [{ role: "system", content: system }];
+    for (const turn of turns) {
+      if (turn.role === "user") messages.push({ role: "user", content: turn.text });
+      else if (turn.role === "assistant") {
+        messages.push({
+          role: "assistant",
+          content: turn.text,
+          ...(turn.calls.length
+            ? { tool_calls: turn.calls.map((c) => ({ id: c.id, type: "function" as const, function: { name: c.name, arguments: JSON.stringify(c.input) } })) }
+            : {}),
+        });
+      } else {
+        for (const r of turn.results) {
+          messages.push({ role: "tool", tool_call_id: r.id, name: r.name, content: r.isError ? `Error: ${r.content}` : r.content });
+        }
+      }
+    }
+    return messages;
+  }
+
+  async complete(req: CompletionRequest): Promise<Completion> {
+    // These models read text only; a file has to be turned into text before it gets here.
+    if (req.turns.some((t) => t.role === "user" && t.files?.length)) throw new EngineError(this.id, "bad_request");
+    const input: Record<string, unknown> = {
+      messages: this.toMessages(req.system, req.turns),
+      max_tokens: req.maxOutputTokens,
+    };
+    if (req.tools.length) {
+      input.tools = req.tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } }));
+    }
+
+    let raw: unknown;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      raw = await Promise.race([
+        this.ai.run(this.model, input),
+        new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new EngineError(this.id, "timeout")), req.timeoutMs))),
+      ]);
+    } catch (err) {
+      if (err instanceof EngineError) throw err;
+      // The platform reports problems as text; only its first words are logged.
+      const detail = String(err instanceof Error ? err.message : err).replace(/\s+/g, " ").slice(0, 120);
+      log("engine_error", { engine: this.id, detail });
+      const kind: EngineErrorKind =
+        /daily|allocation|quota|limit|429|4006/i.test(detail) ? "quota"
+        : /deprecated|not found|no such model|5007|410|invalid|400/i.test(detail) ? "bad_request"
+        : /capacity|overloaded|unavailable|timeout|3040|50\d/i.test(detail) ? "busy"
+        : "other";
+      throw new EngineError(this.id, kind);
+    } finally {
+      clearTimeout(timer);
+    }
+
+    // Current models answer in the chat-completion shape; older ones with { response, tool_calls }.
+    const data = (raw ?? {}) as {
+      choices?: { message?: { content?: string | null; tool_calls?: { id?: string; function?: { name?: string; arguments?: unknown } }[] }; finish_reason?: string }[];
+      response?: string | null;
+      tool_calls?: { name?: string; arguments?: unknown }[];
+      usage?: { prompt_tokens?: number; completion_tokens?: number };
+    };
+    const choice = data.choices?.[0];
+    const text = String(choice?.message?.content ?? data.response ?? "").trim();
+    const calls: ToolCall[] = choice?.message?.tool_calls?.length
+      ? choice.message.tool_calls.map((c, i) => ({ id: c.id ?? `call_${i}`, name: c.function?.name ?? "", input: parseArguments(c.function?.arguments) }))
+      : (data.tool_calls ?? []).map((c, i) => ({ id: `call_${i}`, name: c.name ?? "", input: parseArguments(c.arguments) }));
+    const stop: Completion["stop"] = calls.length ? "tools" : choice?.finish_reason === "length" ? "length" : "end";
+    // An empty reply with nothing to do is a hiccup, not an answer: let the next engine try.
+    if (stop !== "tools" && !text) throw new EngineError(this.id, "other");
+    return { text, calls, stop, usage: { input: data.usage?.prompt_tokens ?? 0, output: data.usage?.completion_tokens ?? 0 }, raw: null };
+  }
+}
+
 // --- the chain ---------------------------------------------------------------
 
 export interface EngineKeys {
   GEMINI_API_KEY?: string;
+  AI?: WorkersAiBinding;
 }
 
 /**
- * "gemini:gemini-3.5-flash,gemini:gemini-3.8-flash,~gemini:gemini-3.1-flash-lite"
+ * "workers-ai:@cf/google/gemma-4-26b-a4b-it,workers-ai:@cf/openai/gpt-oss-120b,~gemini:gemini-3.1-flash-lite"
  * A leading "~" marks a last-resort model. Entries whose provider has no key are skipped.
  */
 export function parseChain(spec: string, keys: EngineKeys): Engine[] {
@@ -239,11 +349,12 @@ export function parseChain(spec: string, keys: EngineKeys): Engine[] {
     const sep = entry.indexOf(":");
     const provider = entry.slice(0, sep);
     const model = entry.slice(sep + 1);
-    if (sep < 1 || !/^[A-Za-z0-9._-]+$/.test(model)) {
+    if (sep < 1 || !/^[@A-Za-z0-9._\/-]+$/.test(model)) {
       log("chain_entry_invalid", { entry });
       continue;
     }
-    if (provider === "gemini" && keys.GEMINI_API_KEY) engines.push(new GeminiEngine(model, keys.GEMINI_API_KEY, weak));
+    if (provider === "workers-ai" && keys.AI) engines.push(new WorkersAiEngine(model, keys.AI, weak));
+    else if (provider === "gemini" && keys.GEMINI_API_KEY) engines.push(new GeminiEngine(model, keys.GEMINI_API_KEY, weak));
     else log("chain_entry_skipped", { entry });
   }
   return engines;

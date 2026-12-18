@@ -20,19 +20,27 @@ A family's documents are a few pages. They fit the context window many times ove
 model reads all of them on every question; nothing can be missed by a search step.
 Limit: 120k characters per sheet, 20 documents. Revisit if that is ever reached.
 
-## D4 — Free engines only, behind one interface, tried in order (OWNER, 2026-12-18)
+## D4 — Free engines only, Cloudflare Workers AI first (OWNER, 2026-12-18)
 The owner will not put a payment method on any service, so that outside abuse cannot cost
-money. That rules out the Claude API (no free tier) and leaves Google's free Gemini tier and
-Cloudflare Workers AI. Measured on 2026-12-18 with the owner's Gemini access:
-- Small model (Flash-Lite): answers in a second, always available, but mixed up days and
-  details: 3 of 10 wrong on a dense trip plan, 1 of 12 on a one-page family routine.
-- Stronger models (3.5 Flash, 4 Hydrogen): the answers they gave were right, but on the free
-  tier half the requests failed or timed out.
-So: `MODEL_CHAIN` lists the stronger models first and the small one last as a marked last
-resort; `src/engine.ts` skips whatever is busy. The owner accepted answers taking up to half
-a minute. Workers AI is not wired in yet: it could not be tested without the owner's
-Cloudflare token; the engine interface takes it as one more adapter.
-Cost if wrong: on a bad day most answers come from the small model, with the note attached.
+money. That rules out the Claude API. Tested on 2026-12-18 with a one-page Hebrew family routine
+and twelve questions that turn on the weekday (who collects whom, when, which class, a dose):
+
+| Model | Right | Notes |
+|---|---|---|
+| Workers AI, Gemma 4 26B | 12 of 12 | natural Hebrew, about 13 s |
+| Workers AI, GPT-OSS 120B | 6 of 6 (half the set) | about 5 s |
+| Workers AI, Llama 4 Scout | 10 of 12 | invented a link, over-cautious |
+| Workers AI, GLM 4.7 Flash | 9 of 12 | two empty answers |
+| Workers AI, Llama 3.3 70B | 4 of 6 | said yes to an inhaler dose that was too early |
+| Gemini 3.5 Flash (free tier) | 6 of 6 answered | the other 6 failed or timed out |
+| Gemini Flash-Lite (free tier) | 11 of 12, then 5 of 5 with the current prompt | always available |
+
+So `MODEL_CHAIN` is Gemma 4 then GPT-OSS, both through the `ai` binding: no key, a free daily
+allowance (10,000 "neurons"; a question on the test document used about 35), and a hard stop
+when it runs out. Gemini stays as an adapter that is off unless a key is set and the chain
+names it. Both tools-for-reminders and plain answers were checked against the real service.
+Cost if wrong: the test set is small and synthetic; real documents may trip the models in
+ways twelve questions did not.
 
 ## D5 — Two codes: one for the family, one for the owner
 A bot's username and a page's address are public, so anyone can reach them. `JOIN_CODE` lets a
@@ -61,11 +69,12 @@ document or a model is ever interpreted as markup.
 Documents are stored in the bot's database, not in git. Conversation history is kept seven days
 and only the last twelve messages of the last twelve hours go to the model. Logs carry ids,
 counts and provider error text, never questions, answers or document content. Everything the
-bot reads does pass through Cloudflare and Google (and Telegram, for that channel).
-**Google's free tier is the wrong home for personal documents.** Its terms, read on 2026-12-18,
-say of the unpaid service: do not submit sensitive, confidential or personal information; content
-is used to improve Google's products; human reviewers may read inputs and outputs. See "Open for
-the owner", item 1: this blocks uploading real family documents until the owner rules.
+bot reads passes through Cloudflare (and Telegram, for that channel). Cloudflare's Workers AI
+data page, read on 2026-12-18, says it does not use customer content to train models and does
+not keep inputs or outputs after the request; whether the free plan differs was not confirmed.
+**Google's free Gemini tier is not used by default**: its terms say not to submit sensitive,
+confidential or personal information, that content is used to improve Google's products, and
+that human reviewers may read it. Turning it on is an owner decision per document set.
 
 ## D9 — Ceilings
 Forty questions an hour per chat or browser session and three hundred a day in total, counted
@@ -105,22 +114,26 @@ unbounded sessions and sign-in alerts; unchecked Telegram file size; cookie hard
 total document size; the owner's screen showing recent events when Telegram is not connected.
 Its HIGH finding is not a code fix but the data-terms question in "Open for the owner", item 1.
 
+## D13 — Cloudflare deploys from the repository (OWNER set it up, 2026-12-18)
+Workers Builds watches `main` and deploys it; secrets live in the Cloudflare project. This
+replaced the GitHub Actions deploy job, which needed a broad API token and a GitHub environment.
+GitHub Actions still runs the tests. Preview builds are off, so unreviewed branches are not served.
+
+## D14 — Three ways to add a document, in order of reliability
+Typed or pasted text and text files are used exactly as written. A PDF has its text extracted
+by Cloudflare (`AI.toMarkdown`) and is then rewritten into a fact sheet and checked (D10). On a
+Hebrew test PDF the extraction put numbers and words out of order within lines, so a PDF's sheet
+must be read by the owner before it is trusted; the page says so.
+
 ## Not done
-- Workers AI as an engine (needs the owner's Cloudflare token to test).
+- One bot for several families (today: one deployment per family; the single "family" object
+  would become one object per family, with per-family codes).
 - Private access only while the person is a member of the family group.
 - An escalation chat for unconfirmed medicine reminders.
-- Scanned PDFs: nothing here does OCR beyond what the model itself reads from the pages.
+- Scanned PDFs.
 
 ## Open for the owner
-1. **Which model service may read the family's documents?** Google's free Gemini tier forbids
-   personal data and allows human review (D8). Options: A) Cloudflare Workers AI as the main
-   engine: free, no card, and Cloudflare states it does not train on customer content or keep it
-   after the request; answer quality in Hebrew is untested and whether the free plan differs is
-   unconfirmed. B) Keep free Gemini for documents with nothing personal in them only. C) A paid
-   tier with a hard prepaid cap, which the owner has ruled out so far.
-   Recommendation: A, tested first with the owner's Cloudflare token; B until then.
-   Blocked until ruled: uploading any real family document, above all the children's.
-2. **Repository.** The code needs its own private GitHub repository; this session cannot create
-   one. Until it is pushed, the work exists only in a temporary cloud container.
-3. **Accounts and keys.** A Cloudflare API token + account id (README, Deploy), a Google AI Studio
-   key if Gemini stays, and for Telegram later a BotFather token.
+1. **The two codes.** `JOIN_CODE` and `ADMIN_CODE` in the Cloudflare project (README, Deploy).
+   Until they exist the page is locked.
+2. **Telegram**, when reminders are wanted: a BotFather token (README).
+3. **Real documents.** Start with text; treat a PDF's sheet as a draft to read through.

@@ -484,6 +484,17 @@ describe("documents", () => {
     expect((await web("/admin/state", { cookie })).body.documents).toEqual([]);
   });
 
+  it("takes text the owner typed or pasted, ready at once", async () => {
+    const cookie = await signIn(ADMIN);
+    const res = await web("/admin/texts", { cookie, json: { title: "חוגים", text: "  יום שלישי: כדורגל ב-17:00.  " } });
+    expect(res.status).toBe(200);
+    expect((await web("/admin/state", { cookie })).body.documents[0]).toMatchObject({ title: "חוגים", status: "ready", sheet: "יום שלישי: כדורגל ב-17:00.", active: true });
+    expect((await web("/admin/texts", { cookie, json: { title: "ריק", text: "   " } })).status).toBe(400);
+    const member = await signIn(JOIN);
+    expect((await web("/admin/texts", { cookie: member, json: { title: "x", text: "y" } })).status).toBe(403);
+    expect(modelCalls).toEqual([]);
+  });
+
   it("refuses file types it cannot read and oversized uploads", async () => {
     const cookie = await signIn(ADMIN);
     const word = await web("/admin/documents", { cookie, body: "x", headers: { "content-type": "application/msword", "x-file-name": "a.doc" } });

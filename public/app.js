@@ -279,13 +279,38 @@ function renderAdmin() {
     loadAdmin();
   });
 
+  const pasteTitle = el("input", { type: "text", maxlength: "80", placeholder: "שם המסמך", "aria-label": "שם המסמך" });
+  const pasteText = el("textarea", { class: "sheet", placeholder: "כותבים או מדביקים כאן את העובדות. שורה לכל עובדה עובדת הכי טוב.", "aria-label": "טקסט המסמך" });
+  const paste = el(
+    "div",
+    { class: "card", hidden: true },
+    pasteTitle,
+    pasteText,
+    el("div", { class: "row" }, el("span", { class: "grow" }), el("button", {
+      class: "primary", type: "button", text: "שמירה",
+      onclick: async (event) => {
+        event.target.disabled = true;
+        const res = await postJson("/admin/texts", { title: pasteTitle.value, text: pasteText.value });
+        if (!res.ok) {
+          event.target.disabled = false;
+          uploadError.hidden = false;
+          uploadError.textContent = res.body.error || "השמירה נכשלה.";
+          return;
+        }
+        loadAdmin();
+      },
+    })),
+  );
+  const pasteButton = el("button", { type: "button", text: "כתיבה או הדבקה של טקסט", onclick: () => { paste.hidden = !paste.hidden; if (!paste.hidden) pasteTitle.focus(); } });
+
   const documents = el(
     "section",
     {},
     el("h2", { text: "מסמכים" }),
-    el("p", { class: "hint", text: "קובץ PDF הופך לדף עובדות ונבדק מול המקור. קובץ טקסט נטען כמו שהוא. הבוט עונה רק לפי מסמכים מוכנים ומסומנים." }),
-    el("div", { class: "row" }, upload, file),
+    el("p", { class: "hint", text: "הכי אמין: לכתוב או להדביק טקסט, או להעלות קובץ טקסט; הם נטענים כמו שהם. קובץ PDF הופך לדף עובדות ונבדק מול המקור, וכדאי לעבור עליו. הבוט עונה רק לפי מסמכים מוכנים ומסומנים." }),
+    el("div", { class: "row" }, upload, pasteButton, file),
     uploadError,
+    paste,
     ...(a.documents.length ? a.documents.map(documentCard) : [el("p", { class: "hint", text: "עוד אין מסמכים." })]),
   );
 

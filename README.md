@@ -11,8 +11,8 @@ as today's date. Two ways in, one brain:
 It runs on free tiers only: no service here needs a payment method. When a free quota runs
 out the bot goes quiet until it resets; nothing can run up a bill.
 
-**Before uploading anything personal, read `docs/decisions.md`, "Open for the owner", item 1:**
-the free Gemini tier's terms forbid personal data and allow human review of what is sent.
+Questions and documents are read by Cloudflare's models inside the bot's own Cloudflare account;
+Cloudflare states it does not train on this content or keep it after the request.
 
 ## How it works
 
@@ -20,7 +20,7 @@ the free Gemini tier's terms forbid personal data and allow human review of what
 browser ── /api/* ──┐
                     ├─▶ Worker (src/index.ts) ─▶ Durable Object "family" (src/bot.ts)
 Telegram ─ webhook ─┘                             ├─ SQLite: documents, chats, sessions, history, reminders
-                                                  ├─ engines (src/engine.ts): free Gemini models, tried in order
+                                                  ├─ engines (src/engine.ts): Cloudflare Workers AI models, tried in order
                                                   └─ alarm: answers queued questions, processes uploads, sends reminders
 ```
 
@@ -45,33 +45,37 @@ npm test        # runs in the Workers runtime; Telegram and the model provider a
 
 ## Deploy
 
-Deploys happen from GitHub Actions on every push to `main`, after the tests pass.
-Everything below can be done from a phone browser, and none of it asks for a payment method.
+Cloudflare builds and deploys the `main` branch by itself (Workers Builds, connected to this
+repository in the Cloudflare dashboard). GitHub Actions only runs the tests. Nothing here asks
+for a payment method.
 
-1. **Google AI Studio** (aistudio.google.com): create an API key. Keep the project on the free tier.
-2. **Cloudflare**: a free account, ideally one used for nothing else. Open Workers & Pages once
-   (this registers the `workers.dev` address). Create an API token from the "Edit Cloudflare Workers"
-   template and note the account id.
-3. **GitHub**: Settings → Environments → new environment `production`, deployment branches: `main` only.
-   Add these as **environment** secrets (not repository secrets):
+One-time setup, all in the Cloudflare dashboard:
+
+1. Workers & Pages → Create → import this repository. Leave the build command empty and the
+   deploy command `npx wrangler deploy`; turn preview builds off.
+2. In the project: Settings → Variables and Secrets → add two **secrets**:
 
    | Secret | Value |
    |---|---|
-   | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | from step 2 |
-   | `GEMINI_API_KEY` | from step 1 |
    | `JOIN_CODE` | 16-64 random letters and digits: the family's code |
    | `ADMIN_CODE` | 16-64 random letters and digits, different from `JOIN_CODE`: the owner's code |
 
-4. Push to `main` (or re-run the workflow). The run's summary shows the page address.
-5. **Owner first**: open `https://<address>/#c=<ADMIN_CODE>`, enter your name, go to "ניהול", upload a document.
+   (`openssl rand -hex 16` prints a suitable one.) Until both exist, nobody can sign in.
+3. **Owner first**: open `https://<address>/#c=<ADMIN_CODE>`, enter your name, go to "ניהול" and add a document.
    Keep `ADMIN_CODE` to yourself and never use it in a group link: whoever holds it can change what the bot tells the family.
-6. **Family**: send them `https://<address>/#c=<JOIN_CODE>`. On a phone, "Add to Home Screen" makes it an icon.
+4. **Family**: send them `https://<address>/#c=<JOIN_CODE>`. On a phone, "Add to Home Screen" makes it an icon.
+
+The models are Cloudflare's own (Workers AI), reached through the `ai` binding in `wrangler.jsonc`:
+no key, and a free daily allowance after which the bot answers "busy" until midnight UTC.
+A `GEMINI_API_KEY` secret is optional and only used if `MODEL_CHAIN` names a `gemini:` engine;
+read `docs/decisions.md` D8 before sending personal documents to Google's free tier.
 
 ### Adding Telegram (for reminders and the family group)
 
 1. Talk to @BotFather, `/newbot`, keep the token.
-2. Add two more environment secrets: `TELEGRAM_BOT_TOKEN`, and `TELEGRAM_WEBHOOK_SECRET`
-   (16-64 random letters and digits). Re-run the deploy; it registers the webhook.
+2. Add two more secrets in the Cloudflare project: `TELEGRAM_BOT_TOKEN`, and `TELEGRAM_WEBHOOK_SECRET`
+   (16-64 random letters and digits). Then register the webhook once, from any computer:
+   `TELEGRAM_BOT_TOKEN=… TELEGRAM_WEBHOOK_SECRET=… WORKER_URL=https://<address> node scripts/telegram-setup.mjs`
 3. Owner: open `https://t.me/<bot>?start=<ADMIN_CODE>` and press Start. Alerts arrive in this chat,
    and a PDF or text file sent here is added as a document.
 4. Family group: open `https://t.me/<bot>?startgroup=<JOIN_CODE>` and pick the group. If a
@@ -83,15 +87,16 @@ Local development: copy `.dev.vars.example` to `.dev.vars`, then `npm run dev`.
 
 ## Operating it
 
-- **Stop everything now**: delete the API key in Google AI Studio (answers stop), and for Telegram,
-  BotFather → `/mybots` → the bot → API Token → Revoke.
+- **Stop everything now**: in the Cloudflare project, Settings → disable the `workers.dev` address
+  (or delete the two code secrets); for Telegram, BotFather → `/mybots` → the bot → API Token → Revoke.
 - **Who has access**: the "ניהול" screen, or `/chats` in Telegram. Disconnect there, or `/revoke <id>`
   (a revoked chat cannot rejoin with the code; `/allow <id>` lets it back). The block is per chat or
-  browser: if a code itself leaked, change the secret and re-run the deploy, which also signs out
+  browser: if a code itself leaked, change the secret in the Cloudflare dashboard, which also signs out
   every browser that signed in with the old code.
 - **Errors**: with Telegram connected, the owner gets a message for the ones only they can fix.
-  Deploy failures arrive as GitHub Actions emails. Everything else is in Cloudflare → Workers →
-  family-bot → Logs (`engine_http_error` lines carry the provider's own explanation).
+  The owner's screen lists recent events. Build failures show in the Cloudflare project's
+  Deployments tab. Everything else is in its Logs (`engine_error` lines carry the model
+  service's own short explanation).
 - **Changing models**: edit `MODEL_CHAIN` / `INGEST_CHAIN` in `wrangler.jsonc`. Model names on free
   tiers come and go; an unknown name is logged and skipped at the provider's first 404.
 - **Timezone**: one for the whole bot (`TIMEZONE` in `wrangler.jsonc`).

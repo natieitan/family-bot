@@ -130,6 +130,12 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
     const result = await stub.adminUpload(token, name, (request.headers.get("content-type") ?? "").split(";")[0]!.trim(), data);
     return json(result, result.ok ? 200 : 400);
   }
+  if (path === "/admin/texts" && method === "POST") {
+    const body = await readJson(request);
+    if (!body || typeof body.text !== "string") return json({ error: "bad request" }, 400);
+    const result = await stub.adminAddText(token, typeof body.title === "string" ? body.title : "", body.text);
+    return json(result, result.ok ? 200 : result.error === "forbidden" ? 403 : 400);
+  }
   const doc = /^\/admin\/documents\/(\d+)$/.exec(path);
   if (doc && method === "PUT") {
     const body = await readJson(request);
