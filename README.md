@@ -25,9 +25,9 @@ Telegram ─ webhook ─┘                             ├─ SQLite: documents
 ```
 
 - **Documents** live in the bot's database, not in this repository. Text the owner types,
-  pastes or uploads as a file is used as written and can be edited on the page. PDF upload is
-  off unless a Gemini key is set (`docs/decisions.md` D14): then a PDF is rewritten once into a
-  fact sheet and checked against the source by a second pass.
+  pastes or uploads as a file is used as written and can be edited on the page. A PDF is read into text in the
+  owner's browser (no model, nothing uploaded until it is saved) and shown for checking first
+  (`docs/decisions.md` D25). A PDF sent through Telegram still needs a Gemini key (D14).
 - **Answering**: all ready documents go into the prompt with today's weekday, date and time.
   Engines are tried in the order of `MODEL_CHAIN` (`wrangler.jsonc`); a busy or exhausted one
   is skipped. An answer from the last-resort engine carries a "please double-check" note.

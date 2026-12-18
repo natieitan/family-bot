@@ -229,6 +229,9 @@ export class GeminiEngine implements Engine {
 // --- Cloudflare Workers AI (runs in the bot's own account; no key, no payment method) ----
 
 /** The part of the platform's AI binding this engine uses. */
+/** How many fail-then-succeed-without pairs it takes to stop sending the routing option. */
+const AFFINITY_STRIKES = 3;
+
 export interface WorkersAiBinding {
   run(model: string, input: Record<string, unknown>, options?: { extraHeaders?: Record<string, string> }): Promise<unknown>;
 }
@@ -300,14 +303,19 @@ export class WorkersAiEngine implements Engine {
     // ever refused, it is dropped for good and the call repeated without it: caching is a saving,
     // never a reason for the bot to stop answering.
     let raw: unknown;
+    const started = Date.now();
+    const withOption = WorkersAiEngine.affinityStrikes < AFFINITY_STRIKES;
     try {
-      raw = await this.run(input, req.timeoutMs, !WorkersAiEngine.affinityRefused);
+      raw = await this.run(input, req.timeoutMs, withOption);
     } catch (err) {
-      const refused = err instanceof EngineError && !WorkersAiEngine.affinityRefused && (err.kind === "bad_request" || err.kind === "other");
-      if (!refused) throw err;
-      raw = await this.run(input, req.timeoutMs, false);
-      WorkersAiEngine.affinityRefused = true;
-      log("affinity_dropped", { engine: this.id });
+      const maybeTheOption = err instanceof EngineError && withOption && (err.kind === "bad_request" || err.kind === "other");
+      const left = req.timeoutMs - (Date.now() - started);
+      if (!maybeTheOption || left < 3000) throw err;
+      // Within the same time budget, not a fresh one.
+      raw = await this.run(input, left, false);
+      // One odd failure is not proof; the same pattern a few times is.
+      WorkersAiEngine.affinityStrikes += 1;
+      log("affinity_strike", { engine: this.id, strikes: WorkersAiEngine.affinityStrikes });
     }
 
     // Current models answer in the chat-completion shape; older ones with { response, tool_calls }.
@@ -329,8 +337,8 @@ export class WorkersAiEngine implements Engine {
     return { text, calls, stop, usage: { input: data.usage?.prompt_tokens ?? 0, output: data.usage?.completion_tokens ?? 0, ...(cached ? { cached } : {}) }, raw: null };
   }
 
-  /** Set once the platform refuses the routing option; it is not sent again until the Worker restarts. */
-  static affinityRefused = false;
+  /** Times a call failed with the routing option and then worked without it. At the limit the option is no longer sent. */
+  static affinityStrikes = 0;
 
   private async run(input: Record<string, unknown>, timeoutMs: number, affinity: boolean): Promise<unknown> {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -391,7 +399,11 @@ export function parseChain(spec: string, keys: EngineKeys): Engine[] {
 }
 
 export class ChainExhausted extends Error {
-  constructor(readonly failures: EngineError[]) {
+  constructor(
+    readonly failures: EngineError[],
+    /** How many engines the chain holds; fewer failures than this means some were never tried. */
+    readonly engines = failures.length,
+  ) {
     super(`all engines failed: ${failures.map((f) => f.message).join("; ") || "none configured"}`);
   }
   /**
@@ -399,7 +411,7 @@ export class ChainExhausted extends Error {
    * "come back after the reset" the honest answer; one busy engine among them means "try again".
    */
   get allowanceSpent(): boolean {
-    return this.failures.length > 0 && this.failures.every((f) => f.spent);
+    return this.failures.length > 0 && this.failures.length >= this.engines && this.failures.every((f) => f.spent);
   }
   /** True when a key was rejected or a request malformed: someone has to fix the setup. */
   get needsOwner(): boolean {
@@ -429,5 +441,5 @@ export async function withFallback<T>(
       log("engine_failed", { engine: err.engine, kind: err.kind, status: err.status });
     }
   }
-  throw new ChainExhausted(failures);
+  throw new ChainExhausted(failures, engines.length);
 }

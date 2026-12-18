@@ -627,9 +627,9 @@ function seen(at) {
 
 function renderAdmin() {
   const a = state.admin;
-  const file = el("input", { type: "file", accept: a.engines.pdf ? ".pdf,.txt,.md,application/pdf,text/plain,text/markdown" : ".txt,.md,text/plain,text/markdown", hidden: true });
+  const file = el("input", { type: "file", accept: ".pdf,.txt,.md,application/pdf,text/plain,text/markdown", hidden: true });
   const uploadError = el("div", { class: "error", hidden: true });
-  const uploadLabel = a.engines.pdf ? "העלאת מסמך" : "העלאת קובץ טקסט";
+  const uploadLabel = "העלאת קובץ (PDF או טקסט)";
   const upload = el("button", { class: "primary", type: "button", text: uploadLabel, onclick: () => file.click() });
   file.addEventListener("change", async () => {
     const chosen = file.files[0];
@@ -638,6 +638,35 @@ function renderAdmin() {
     if (chosen.size > a.limits.uploadBytes) {
       uploadError.hidden = false;
       uploadError.textContent = "הקובץ גדול מדי (עד 10MB).";
+      return;
+    }
+    // A PDF is read here, in the browser, into plain text the owner checks before saving.
+    // Nothing is uploaded until "שמירה", and no model is involved.
+    if (chosen.type === "application/pdf" || /\.pdf$/i.test(chosen.name)) {
+      upload.disabled = true;
+      upload.textContent = "קורא את הקובץ…";
+      let result = null;
+      try {
+        const { pdfToText } = await import("./pdf-text.mjs");
+        result = await pdfToText(await chosen.arrayBuffer());
+      } catch {
+        // shown below
+      }
+      upload.disabled = false;
+      upload.textContent = uploadLabel;
+      file.value = "";
+      if (!result || !result.text.trim()) {
+        uploadError.hidden = false;
+        uploadError.textContent = "לא הצלחתי לקרוא טקסט מהקובץ. אם זה PDF סרוק (צילום של דף), צריך להקליד או להדביק את הטקסט.";
+        return;
+      }
+      paste.hidden = false;
+      pasteTitle.value = chosen.name.replace(/\.pdf$/i, "").slice(0, 80);
+      pasteText.value = result.text;
+      pasteNote.hidden = false;
+      pasteNote.textContent = ["זה הטקסט שנקרא מהקובץ, והוא עוד לא נשמר. כדאי לעבור עליו מול המקור לפני השמירה: טבלאות (מי, מתי, איפה), מספרי טלפון וטווחי שעות. תמונות, מפות וצבעים לא נקראים.", ...result.warnings].join("\n");
+      pasteText.focus();
+      paste.scrollIntoView({ block: "start" });
       return;
     }
     upload.disabled = true;
@@ -672,9 +701,11 @@ function renderAdmin() {
 
   const pasteTitle = el("input", { type: "text", maxlength: "80", placeholder: "שם המסמך", "aria-label": "שם המסמך" });
   const pasteText = el("textarea", { class: "sheet", placeholder: "כותבים או מדביקים כאן את העובדות. שורה לכל עובדה עובדת הכי טוב.", "aria-label": "טקסט המסמך" });
+  const pasteNote = el("div", { class: "review", hidden: true });
   const paste = el(
     "div",
     { class: "card", hidden: true },
+    pasteNote,
     pasteTitle,
     pasteText,
     el("div", { class: "row" }, el("span", { class: "grow" }), el("button", {
@@ -701,9 +732,7 @@ function renderAdmin() {
     "section",
     {},
     el("h2", { text: "מסמכים" }),
-    el("p", { class: "hint", text: a.engines.pdf
-      ? "טקסט שכותבים או מדביקים נשמר בדיוק כמו שהוא, וזו הדרך הכי אמינה. קובץ PDF הופך לדף עובדות, וכדאי לעבור עליו. העוזר עונה רק לפי מסמכים פעילים."
-      : "טקסט שכותבים או מדביקים, או קובץ טקסט, נשמר בדיוק כמו שהוא. PDF לא נתמך כרגע: מעתיקים ממנו את הטקסט ומדביקים כאן. העוזר עונה רק לפי מסמכים פעילים." }),
+    el("p", { class: "hint", text: "טקסט שכותבים או מדביקים נשמר בדיוק כמו שהוא. מקובץ PDF הטקסט נקרא כאן בדפדפן ומוצג לבדיקה לפני השמירה. העוזר עונה רק לפי מסמכים פעילים." }),
     el("p", { class: "hint", text: `בשימוש: ${a.chars.active.toLocaleString("he")} מתוך ${a.chars.limit.toLocaleString("he")} תווים פעילים.` }),
     el("div", { class: "row" }, upload, pasteButton, file),
     el("label", { class: "check" }, carersRead, "בני המשפחה יכולים לקרוא את המסמכים הפעילים בעצמם (לשונית ״מסמכים״), גם כשהעוזר לא עונה"),

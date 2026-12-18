@@ -280,12 +280,36 @@ caching option is dropped after any one-off error followed by a good retry; that
 full time budget again; "allowance spent" does not require that every engine was tried; a bare
 ten-digit number starting with 0 becomes a dial link.
 
+## D25 — PDF is read in the owner's browser, with no model (OWNER asked, 2026-12-18)
+The owner asked for a free way to turn a PDF into text the bot reads without errors. An agent
+scored every route against 135 hard facts (times, doses, phone numbers, who does what on which
+day) taken from his five-page Hebrew plan:
+- pdf.js text items with their positions, plus fixed rules for right-to-left order and tables:
+  135 right, 0 wrong, 0 missing; about 150 ms; the same result in a real browser as in Node.
+- The same without table rules: 114 (grid cells interleaved). `pdftotext -layout`: 94.
+  Plain `pdftotext`, `unpdf`'s own join: far worse (D14's finding again).
+- Gemini 3.1 Flash-Lite reading the PDF: 135 on three calls of three, but dropped one grid
+  cell; the stronger free Gemini models were right when they answered and mostly did not
+  answer (503, 429, timeouts). A model asked to rebuild the grid from line text misplaced six
+  to eight cells every time.
+So the page reads a PDF itself (public/pdf-text.mjs, with pdfjs-dist 6.5.438 vendored under
+public/vendor/pdfjs, loaded only when a PDF is chosen), puts the text in the editing box with
+warnings for what it could not be sure of (a page with no text, a table it could not split, a
+table with headers to check), and saves it as text only when the owner presses save. No model
+reads the document, nothing leaves the browser before saving, no secret is needed, and the
+site's security policy needed no change.
+What it is not: tables are rebuilt by rules tuned on one real document and three test files;
+a table from another program may come out with cells joined or split, usually with a warning.
+Pictures, maps, colours and tick boxes are not read. A scanned PDF gives no text. The owner
+reads tables against the original before saving, and the page says so.
+`node scripts/pdf-check.mjs` checks the module in a browser on a PDF it generates itself.
+
 ## Not done
 - One bot for several families (today: one deployment per family; the single "family" object
   would become one object per family, with per-family codes).
 - Private access only while the person is a member of the family group.
 - An escalation chat for unconfirmed medicine reminders.
-- Scanned PDFs.
+- Scanned PDFs (a picture of a page has no text to read; D25).
 
 ## Open for the owner
 1. **The two codes.** `JOIN_CODE` and `ADMIN_CODE` in the Cloudflare project (README, Deploy).

@@ -89,10 +89,12 @@ describe("WorkersAiEngine", () => {
     expect(new ChainExhausted([spent, full]).allowanceSpent).toBe(false);
     expect(new ChainExhausted([slowDown]).allowanceSpent).toBe(false);
     expect(new ChainExhausted([]).allowanceSpent).toBe(false);
+    // An engine the deadline never let us try is not known to be out.
+    expect(new ChainExhausted([spent], 2).allowanceSpent).toBe(false);
   });
 
-  it("asks for prefix caching, and drops the option for good if the platform refuses it", async () => {
-    WorkersAiEngine.affinityRefused = false;
+  it("asks for prefix caching, and stops asking once the option keeps failing", async () => {
+    WorkersAiEngine.affinityStrikes = 0;
     const seen: (string | undefined)[] = [];
     const picky: WorkersAiBinding = {
       run: async (_model, _input, options) => {
@@ -102,13 +104,13 @@ describe("WorkersAiEngine", () => {
       },
     };
     const engine = new WorkersAiEngine("m", picky, false);
-    const first = await engine.complete({ ...base, turns: [{ role: "user", text: "x" }] });
+    const first = await engine.complete({ ...base, timeoutMs: 20000, turns: [{ role: "user", text: "x" }] });
     expect(first.text).toBe("שלום");
     expect(first.usage.cached).toBe(8000);
-    await engine.complete({ ...base, turns: [{ role: "user", text: "y" }] });
-    // Tried with the option once, repeated without it, and never sent it again.
-    expect(seen).toEqual(["family-bot", undefined, undefined]);
-    WorkersAiEngine.affinityRefused = false;
+    for (let i = 0; i < 3; i++) await engine.complete({ ...base, timeoutMs: 20000, turns: [{ role: "user", text: "y" }] });
+    // Three rounds of "failed with the option, worked without it", and then it is no longer sent.
+    expect(seen).toEqual(["family-bot", undefined, "family-bot", undefined, "family-bot", undefined, undefined]);
+    WorkersAiEngine.affinityStrikes = 0;
   });
 
   it("refuses a file, which these models cannot read", async () => {
