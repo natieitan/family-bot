@@ -134,11 +134,15 @@ function loadChat() {
   try {
     const rows = JSON.parse(localStorage.getItem(KEPT.key) || "[]");
     const since = Date.now() - KEPT.ms;
-    return Array.isArray(rows)
+    const kept = Array.isArray(rows)
       ? rows
           .filter((m) => m && (m.who === "me" || m.who === "bot") && typeof m.text === "string" && m.at > since)
           .map((m) => ({ who: m.who, text: m.text.slice(0, 8000), failed: m.failed === true, at: m.at }))
       : [];
+    // What is too old leaves the device, not only the screen.
+    if (kept.length) localStorage.setItem(KEPT.key, JSON.stringify(kept));
+    else localStorage.removeItem(KEPT.key);
+    return kept;
   } catch {
     return [];
   }
@@ -152,6 +156,14 @@ function forgetChat() {
     // nothing to remove
   }
 }
+
+// Signing out in one tab empties the others too, so none of them can write the conversation back.
+window.addEventListener("storage", (event) => {
+  if (event.key === KEPT.key && event.newValue === null && state.messages.length) {
+    state.messages = [];
+    if (state.me && state.view === "chat") renderChat();
+  }
+});
 
 function waitingCount() {
   return state.messages.filter((m) => m.wait).length;
@@ -251,7 +263,9 @@ async function deliver(question, answer) {
   const atBottom = log ? log.scrollHeight - log.scrollTop - log.clientHeight < 80 : false;
   paint(answer);
   // After a sign-out the answer belongs to a conversation that was cleared: do not bring it back.
-  if (state.messages.includes(answer)) saveChat();
+  // A refused session (revoked by the owner, expired, code changed) takes the kept conversation with it.
+  if (res.status === 401) forgetChat();
+  else if (state.messages.includes(answer)) saveChat();
   if (log && atBottom) log.scrollTop = log.scrollHeight;
   if (state.chat) state.chat.send.disabled = waitingCount() >= MAX_WAITING;
   if (res.status === 401 && waitingCount() === 0) start();
@@ -479,7 +493,12 @@ function renderAdmin() {
 async function start() {
   const code = codeFromLink();
   const res = await api("/me");
-  if (!res.ok) return renderLogin(code);
+  if (!res.ok) {
+    // Not signed in any more: nothing of the old conversation stays on the device.
+    // A failed connection is not that, so being offline does not erase anything.
+    if (res.status === 401) forgetChat();
+    return renderLogin(code);
+  }
   state.me = res.body;
   if (!state.messages.length) state.messages = loadChat();
   show(state.view === "admin" && state.me.role === "admin" ? "admin" : "chat");

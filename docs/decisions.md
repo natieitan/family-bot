@@ -168,6 +168,8 @@ The last 60 messages are kept in the browser's own storage, on the device, for u
 show one person's questions to the next. The server is not asked for history: nothing new
 leaves the device and no new endpoint exists. A question that was still waiting when the page
 was reloaded is shown as unanswered.
+The conversation is stored unencrypted on the device until sign-out, a refused session (revoked,
+expired or its code changed; cleared the next time the page is opened or asks) or seven days.
 
 ## Not done
 - One bot for several families (today: one deployment per family; the single "family" object
