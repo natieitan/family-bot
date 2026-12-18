@@ -322,7 +322,7 @@ describe("answering in telegram", () => {
     modelFail = (model) => (model === CHAIN[3] ? undefined : 503);
     await post(message(chatId, "מתי ההופעה?"));
     expect(sent(chatId)[0]!.body.text).toContain("ההופעה ב‑21:00.");
-    expect(sent(chatId)[0]!.body.text).toContain("מודל הגיבוי");
+    expect(sent(chatId)[0]!.body.text).toContain("פחות כדאי לסמוך");
   });
 
   it("says so when every engine is busy, and the next question still forms a valid conversation", async () => {
@@ -330,7 +330,7 @@ describe("answering in telegram", () => {
     modelFail = () => 503;
     await post(message(chatId, "מתי ההופעה?"));
     expect(modelCalls).toHaveLength(CHAIN.length);
-    expect(sent(chatId).at(-1)!.body.text).toContain("עמוסים");
+    expect(sent(chatId).at(-1)!.body.text).toContain("עמוס כרגע");
 
     modelFail = undefined;
     modelCalls = [];
@@ -343,7 +343,7 @@ describe("answering in telegram", () => {
     const chatId = await joinedChat();
     modelFail = () => 403;
     await post(message(chatId, "מתי ההופעה?"));
-    expect(sent(chatId)[0]!.body.text).toContain("לא זמין כרגע");
+    expect(sent(chatId)[0]!.body.text).toContain("לא עובד כרגע");
     expect(sent(owner)[0]!.body.text).toContain("מפתח API");
   });
 
@@ -396,7 +396,7 @@ describe("answering in telegram", () => {
     await post(message(chatId, "מתי ההופעה?"));
     await post(message(chatId, "ומחר?"));
     expect(modelCalls).toEqual([]);
-    expect(sent(chatId)[0]!.body.text).toContain("היומית");
+    expect(sent(chatId)[0]!.body.text).toContain("הפסקה עד מחר");
     expect(sent(owner)).toHaveLength(1);
   });
 });

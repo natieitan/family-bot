@@ -17,8 +17,15 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
+// A request that never reached the server (no connection, the server down) comes back as status 0
+// instead of throwing, so every caller has something to show and no button stays stuck.
 async function api(path, options = {}) {
-  const res = await fetch(`/api${path}`, { credentials: "same-origin", ...options });
+  let res;
+  try {
+    res = await fetch(`/api${path}`, { credentials: "same-origin", ...options });
+  } catch {
+    return { ok: false, status: 0, body: {} };
+  }
   let body = null;
   try {
     body = await res.json();
@@ -53,8 +60,30 @@ function codeFromLink() {
   return match ? match[1] : "";
 }
 
-function renderLogin(code) {
-  const name = el("input", { type: "text", autocomplete: "given-name", maxlength: "40", required: true });
+const NO_CONNECTION = "לא הצלחנו להתחבר. כדאי לבדוק שיש אינטרנט ולנסות שוב.";
+
+/** A short message over the page that goes away by itself. */
+function flash(text) {
+  document.querySelector(".flash")?.remove();
+  const note = el("div", { class: "flash", role: "status", text });
+  document.body.append(note);
+  setTimeout(() => note.remove(), 5000);
+}
+
+function renderOffline() {
+  app.replaceChildren(
+    el(
+      "div",
+      { class: "center" },
+      el("h1", { text: "העוזר המשפחתי" }),
+      el("p", { text: NO_CONNECTION }),
+      el("button", { class: "primary", type: "button", text: "לנסות שוב", onclick: () => start() }),
+    ),
+  );
+}
+
+function renderLogin(code, kept = {}) {
+  const name = el("input", { type: "text", autocomplete: "given-name", maxlength: "40", required: true, value: kept.name ?? "" });
   const codeInput = el("input", { type: "password", autocomplete: "off", autocapitalize: "none", autocorrect: "off", spellcheck: "false", dir: "ltr", value: code, required: true });
   // The code is hidden like a password; the eye shows it, to check what was typed.
   const eye = el("button", {
@@ -65,7 +94,7 @@ function renderLogin(code) {
       eye.textContent = show ? "הסתרה" : "הצגה";
     },
   });
-  const error = el("div", { class: "error", hidden: true });
+  const error = el("div", { class: "error", hidden: !kept.error, text: kept.error ?? "" });
   const submit = el("button", { class: "primary", type: "submit", text: "כניסה" });
   const form = el(
     "form",
@@ -77,12 +106,16 @@ function renderLogin(code) {
         const res = await postJson("/login", { code: codeInput.value.trim(), name: name.value.trim() });
         submit.disabled = false;
         if (!res.ok) {
+          // A code that came inside a link cannot be corrected by hand: open the field and say what to do.
+          if (code && res.status === 401) {
+            return renderLogin("", { name: name.value, error: "הקישור הזה כבר לא עובד. אפשר לבקש קישור חדש ממי ששלח אותו, או להקליד כאן את הקוד." });
+          }
           error.hidden = false;
-          error.textContent = res.body.error || "הכניסה נכשלה.";
+          error.textContent = res.status === 0 ? NO_CONNECTION : res.body.error || "הכניסה נכשלה. אפשר לנסות שוב.";
           return;
         }
         // Whoever signs in starts clean: the person before them on this device may be someone else.
-        forgetChat();
+        forgetPerson();
         await start();
       },
     },
@@ -94,7 +127,8 @@ function renderLogin(code) {
     submit,
   );
   app.replaceChildren(form);
-  name.focus();
+  if (kept.name && !code) codeInput.focus();
+  else name.focus();
 }
 
 // --- chat ----------------------------------------------------------------------
@@ -108,7 +142,27 @@ function paint(m) {
   m.node ??= el("div");
   m.node.className = `msg ${m.who}${m.failed ? " failed" : ""}${m.wait ? " wait" : ""}`;
   m.node.replaceChildren(...(m.wait ? [m.text] : linked(m.text)));
+  // A failed answer offers its question again, so nobody has to type it twice.
+  if (m.failed && m.q) {
+    m.node.append(el("button", { class: "again", type: "button", text: "לשאול שוב", onclick: () => {
+      if (!ask(m.q)) return flash("רגע, יש שאלות שעוד מחכות לתשובה.");
+      // Asked again: the old bubble keeps its text and loses the button.
+      m.q = undefined;
+      paint(m);
+      saveChat();
+    } }));
+  }
+  // The conversation is kept for days: every message says when it was written.
+  if (!m.wait && m.at) m.node.append(el("time", { class: "at", text: when(m.at) }));
   return m.node;
+}
+
+/** "14:05" for today, "18.12 14:05" for another day. */
+function when(at) {
+  const d = new Date(at);
+  const two = (n) => String(n).padStart(2, "0");
+  const time = `${two(d.getHours())}:${two(d.getMinutes())}`;
+  return d.toDateString() === new Date().toDateString() ? time : `${d.getDate()}.${d.getMonth() + 1} ${time}`;
 }
 
 // The conversation is kept in this browser so that a refresh does not empty the screen.
@@ -122,8 +176,8 @@ function saveChat() {
     const rows = state.messages
       .slice(-KEPT.messages)
       .map((m) => (m.wait
-        ? { who: "bot", text: "התשובה לא הגיעה כי הדף נטען מחדש. אפשר לשאול שוב.", failed: true, at: m.at }
-        : { who: m.who, text: m.text, failed: m.failed === true, at: m.at }));
+        ? { who: "bot", text: "התשובה לא הגיעה כי הדף נטען מחדש.", failed: true, at: m.at, q: m.q }
+        : { who: m.who, text: m.text, failed: m.failed === true, at: m.at, q: m.failed ? m.q : undefined }));
     localStorage.setItem(KEPT.key, JSON.stringify(rows));
   } catch {
     // nothing kept; not an error
@@ -137,7 +191,10 @@ function loadChat() {
     const kept = Array.isArray(rows)
       ? rows
           .filter((m) => m && (m.who === "me" || m.who === "bot") && typeof m.text === "string" && m.at > since)
-          .map((m) => ({ who: m.who, text: m.text.slice(0, 8000), failed: m.failed === true, at: m.at }))
+          .map((m) => ({
+            who: m.who, text: m.text.slice(0, 8000), failed: m.failed === true, at: m.at,
+            q: m.failed === true && typeof m.q === "string" ? m.q.slice(0, 2000) : undefined,
+          }))
       : [];
     // What is too old leaves the device, not only the screen.
     if (kept.length) localStorage.setItem(KEPT.key, JSON.stringify(kept));
@@ -146,6 +203,15 @@ function loadChat() {
   } catch {
     return [];
   }
+}
+
+/** Signing out or in: nothing of the previous person stays on the screen or in memory. */
+function forgetPerson() {
+  forgetChat();
+  state.draft = "";
+  state.view = "chat";
+  state.admin = null;
+  drafts.clear();
 }
 
 function forgetChat() {
@@ -176,10 +242,10 @@ function renderChat() {
       el(
         "div",
         { class: "empty" },
-        el("b", { text: state.me.documents ? `שלום ${state.me.name}` : "עוד לא הועלה מסמך" }),
+        el("b", { text: state.me.documents ? `שלום ${state.me.name}` : state.me.role === "admin" ? "עוד לא הועלה מסמך" : "עוד אין כאן מה לשאול" }),
         state.me.documents
-          ? "אפשר לשאול כל דבר שכתוב במסמכים של המשפחה. למשל: מתי אוספים היום?"
-          : state.me.role === "admin" ? "עוברים ל״ניהול״ ומעלים קובץ טקסט או מדביקים טקסט." : "בעל הבוט צריך להעלות מסמך קודם.",
+          ? "כותבים שאלה למטה, כמו בהודעה. למשל: מתי אוספים היום?\nהתשובה מגיעה תוך כמה שניות עד דקה.\nאין כאן תזכורות: העוזר עונה רק כששואלים אותו."
+          : state.me.role === "admin" ? "עוברים ל״ניהול״ ומעלים קובץ טקסט או מדביקים טקסט." : "כשמי ששלח לכם את הקישור יוסיף מידע, אפשר יהיה לשאול.",
       ),
     );
   }
@@ -224,7 +290,7 @@ function ask(text) {
   const question = text.trim();
   if (!question || waitingCount() >= MAX_WAITING) return false;
   const mine = { who: "me", text: question, at: Date.now() };
-  const answer = { who: "bot", text: "חושב…", wait: true, at: Date.now() };
+  const answer = { who: "bot", text: "חושב…", wait: true, at: Date.now(), q: question };
   const { log, send } = state.chat;
   log.querySelector(".empty")?.remove();
   state.messages.push(mine);
@@ -247,28 +313,36 @@ async function deliver(question, answer) {
     paint(answer);
   }, 5000);
 
-  let res;
-  try {
-    res = await postJson("/ask", { question });
-  } catch {
-    res = { ok: false, status: 0, body: {} };
-  }
+  const res = await postJson("/ask", { question });
   clearInterval(timer);
   const body = res.body;
+  const text = typeof body.text === "string" && body.text.trim() ? body.text : "";
   answer.wait = false;
-  answer.failed = !res.ok || body.ok === false;
-  answer.text = res.status === 401 ? "צריך להיכנס שוב." : body.text || body.error || "אין חיבור. נסו שוב.";
+  answer.failed = !res.ok || body.ok === false || !text;
+  answer.at = Date.now();
+  answer.text =
+    res.status === 401 ? "צריך להיכנס שוב."
+    : res.status === 0 ? "התשובה לא הגיעה. כדאי לבדוק שיש אינטרנט."
+    : text || "משהו השתבש אצלי. אפשר לשאול שוב בעוד רגע.";
+  if (res.status === 401) answer.q = undefined;
   // Keep the view where the reader is unless they were already at the bottom.
   const log = state.chat?.log;
   const atBottom = log ? log.scrollHeight - log.scrollTop - log.clientHeight < 80 : false;
   paint(answer);
   // After a sign-out the answer belongs to a conversation that was cleared: do not bring it back.
   // A refused session (revoked by the owner, expired, code changed) takes the kept conversation with it.
-  if (res.status === 401) forgetChat();
-  else if (state.messages.includes(answer)) saveChat();
+  if (res.status === 401) {
+    forgetChat();
+    // Once: later refusals of other waiting questions must not redraw the sign-in form mid-typing.
+    if (state.me) {
+      state.me = null;
+      start();
+    }
+    return;
+  }
+  if (state.messages.includes(answer)) saveChat();
   if (log && atBottom) log.scrollTop = log.scrollHeight;
   if (state.chat) state.chat.send.disabled = waitingCount() >= MAX_WAITING;
-  if (res.status === 401 && waitingCount() === 0) start();
 }
 
 // --- shared header -------------------------------------------------------------
@@ -283,7 +357,7 @@ function header() {
     state.me.role === "admin" ? el("div", { class: "tabs" }, tab("chat", "שאלות"), tab("admin", "ניהול")) : el("span", { class: "who", text: state.me.name }),
     el("button", {
       class: "quiet", type: "button", text: "יציאה",
-      onclick: async () => { await postJson("/logout", {}); forgetChat(); state.me = null; renderLogin(""); },
+      onclick: async () => { await postJson("/logout", {}); forgetPerson(); state.me = null; renderLogin(""); },
     }),
   );
 }
@@ -303,6 +377,11 @@ const drafts = new Map();
 async function loadAdmin() {
   const res = await api("/admin/state");
   if (res.status === 401 || res.status === 403) return start();
+  if (!res.ok) {
+    flash(NO_CONNECTION);
+    state.view = "chat";
+    return renderChat();
+  }
   state.admin = res.body;
   if (state.view !== "admin") return;
   renderAdmin();
@@ -497,6 +576,7 @@ async function start() {
     // Not signed in any more: nothing of the old conversation stays on the device.
     // A failed connection is not that, so being offline does not erase anything.
     if (res.status === 401) forgetChat();
+    else if (res.status === 0) return renderOffline();
     return renderLogin(code);
   }
   state.me = res.body;

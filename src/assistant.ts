@@ -200,5 +200,9 @@ export async function answer(args: {
   }
 
   if (text) return { text: plainText(text), usage };
-  return { text: text || "לא הצלחתי לנסח תשובה. אם ביקשתם תזכורת, אפשר לבדוק ב‑‎/reminders מה נשמר.", usage };
+  // Only a channel with reminders has anything to check under /reminders.
+  const fallback = args.handlers
+    ? "לא הצלחתי לנסח תשובה. אם ביקשתם תזכורת, אפשר לבדוק ב‑‎/reminders מה נשמר."
+    : "לא הצלחתי לנסח תשובה. אפשר לשאול שוב במילים אחרות.";
+  return { text: fallback, usage };
 }

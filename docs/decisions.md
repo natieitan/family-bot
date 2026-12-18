@@ -171,6 +171,29 @@ was reloaded is shown as unanswered.
 The conversation is stored unencrypted on the device until sign-out, a refused session (revoked,
 expired or its code changed; cleared the next time the page is opened or asks) or seven days.
 
+## D19 — Fleet round on the site (OWNER asked, 2026-12-18)
+Four personas reviewed the site independently (qa-tester, ux-designer, copywriter, pm) and the
+reviewer-critic checked their claims against the code and ranked them. The owner approved the
+"fix now" group:
+- A request that does not reach the server no longer throws: the page shows a retry screen, the
+  sign-in button comes back, the admin tab says there is no connection.
+- Failure texts name a next step and a person ("whoever sent you the link") instead of models,
+  quotas and "the bot's owner"; a failed answer carries an "ask again" button.
+- An invite link whose code is refused opens the code field and says to ask for a new link.
+- Signing out or in clears the unsent draft, the view and the admin data of the previous person;
+  a refused session redraws the sign-in form once, not once per waiting question.
+- Every message shows when it was written, since the conversation is now kept for a week.
+- The empty state says there are no reminders on the page.
+Rejected in that round, with the critic's reasons: a shared "I gave the pill" log (an empty log
+reads as "not given" on the night someone forgets to write, which makes a double dose more
+likely), an inbox of unanswered questions for the parents (depends on fixed model phrasing and
+shows parents what carers asked), a notice board that overrides the documents (a stale notice
+beats a correct document), flagging numbers not found in the documents and cached answers (both
+break on answers that depend on the clock).
+Measured the same day on the owner's five-page document, one call each: about 78 neurons per
+question on Gemma 4 26B and about 197 on GPT-OSS 120B, against 10,000 free per day: roughly
+130 questions a day, fewer when the second model answers.
+
 ## Not done
 - One bot for several families (today: one deployment per family; the single "family" object
   would become one object per family, with per-family codes).
