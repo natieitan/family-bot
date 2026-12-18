@@ -357,7 +357,15 @@ function header() {
     state.me.role === "admin" ? el("div", { class: "tabs" }, tab("chat", "שאלות"), tab("admin", "ניהול")) : el("span", { class: "who", text: state.me.name }),
     el("button", {
       class: "quiet", type: "button", text: "יציאה",
-      onclick: async () => { await postJson("/logout", {}); forgetPerson(); state.me = null; renderLogin(""); },
+      onclick: async () => {
+        const res = await postJson("/logout", {});
+        // Signed out only when the server said so (or the session was already dead): otherwise the
+        // next person to open the page on this device would still be signed in as this one.
+        if (!res.ok && res.status !== 401) return flash("היציאה לא הושלמה: אין חיבור. נסו שוב.");
+        forgetPerson();
+        state.me = null;
+        renderLogin("");
+      },
     }),
   );
 }
