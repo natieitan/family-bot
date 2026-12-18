@@ -131,6 +131,10 @@ Gemini reads PDFs directly and did it correctly in the same test, so PDF upload 
 when a `GEMINI_API_KEY` secret is set; that sends the PDF to Google's free tier (D8), which is
 the owner's call per document. Without the key the page and the bot say that PDF is not
 supported and to paste the text instead.
+Reading the pages as images with Cloudflare's own vision models was tested the same day on a
+five-page Hebrew plan and rejected too: Gemma 4 26B read "no food allergies" as "do not feed",
+dropped a digit from a phone number and misspelled names; Qwen 3.8 27B, on a zoomed strip,
+reversed a time (00:08 for 08:00) and dropped the leading zero of every phone number.
 
 ## D15 — Answers come from the documents and the clock only (OWNER, 2026-12-18)
 The bot answered a recipe request from general knowledge. The owner ruled that it must not: it
