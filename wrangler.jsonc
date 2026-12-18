@@ -9,7 +9,7 @@
   // Safety net: if an alarm is ever missed, the minute tick still delivers.
   "triggers": { "crons": ["* * * * *"] },
   // The browser page. The Worker runs first only for its own routes.
-  "assets": { "directory": "./public", "run_worker_first": ["/api/*", "/telegram/*"] },
+  "assets": { "directory": "./public", "run_worker_first": ["/api/*", "/telegram/*"], "not_found_handling": "404-page" },
   // Cloudflare's own models, billed to this account's free daily allowance. No key needed.
   "ai": { "binding": "AI" },
   "observability": { "enabled": true },
