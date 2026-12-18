@@ -30,9 +30,11 @@ function check(name, ok, detail = "") {
 
 /** A faked server: tests flip these fields to choose what the next request gets. */
 function fake(page) {
-  const f = { me: "in", role: "member", documents: 1, ask: "ok", askDelay: 0, login: "ok", logout: "ok", answer: (q) => `תשובה ל-${q}`, admin: null, save: "ok" };
+  const f = { me: "in", role: "member", documents: 1, ask: "ok", askDelay: 0, login: "ok", logout: "ok", answer: (q) => `תשובה ל-${q}`, admin: null, save: "ok", canRead: false, docsChangedAt: 0, at: () => Date.now() };
   const down = (r) => r.abort();
-  page.route("**/api/me", (r) => (f.me === "down" ? down(r) : f.me === "in" ? r.fulfill({ json: { name: "סבתא", role: f.role, documents: f.documents } }) : r.fulfill({ status: 401, json: {} })));
+  page.route("**/api/me", (r) => (f.me === "down" ? down(r) : f.me === "in" ? r.fulfill({ json: { name: "סבתא", role: f.role, documents: f.documents, canRead: f.canRead || f.role === "admin", docsChangedAt: f.docsChangedAt } }) : r.fulfill({ status: 401, json: {} })));
+  page.route("**/api/documents", (r) => (f.canRead || f.role === "admin" ? r.fulfill({ json: { documents: [{ title: "תוכנית", text: "איסוף ב-16:30.\nגננת: 052-1234567", updatedAt: Date.now() - 7200e3 }] } }) : r.fulfill({ status: 403, json: { error: "off" } })));
+  page.route("**/api/admin/settings", (r) => r.fulfill({ json: { ok: true } }));
   page.route("**/api/login", (r) => {
     if (f.login === "down") return down(r);
     if (f.login === "wrong") return r.fulfill({ status: 401, json: { error: "הקוד לא נכון." } });
@@ -50,7 +52,7 @@ function fake(page) {
     if (f.ask === "down") return down(r);
     if (f.ask === "500") return r.fulfill({ status: 500, json: {} });
     if (f.ask === "401") return r.fulfill({ status: 401, json: {} });
-    return r.fulfill({ json: { ok: true, text: f.answer(q) } }).catch(() => {});
+    return r.fulfill({ json: { ok: true, text: f.answer(q), at: f.at() } }).catch(() => {});
   });
   page.route("**/api/admin/state", (r) => r.fulfill({ json: f.admin }));
   page.route("**/api/admin/documents/*", (r) => (f.save === "ok" ? r.fulfill({ json: { ok: true } }) : r.fulfill({ status: 400, json: { ok: false, error: "לא נשמר: דף ריק אי אפשר לשמור." } })));
@@ -64,11 +66,12 @@ const ADMIN = {
     { id: 2, title: "בעיבוד", status: "processing", sourceName: "b.pdf", chars: 0, engine: null, review: null, sheet: "", active: false, error: null },
   ],
   chats: [],
-  sessions: [{ id: 1, name: "נתי", role: "admin", lastSeen: Date.now(), self: true }, { id: 2, name: "סבתא", role: "member", lastSeen: Date.now() - 3600e3 * 5, self: false }],
+  sessions: [{ id: 1, name: "אבא", role: "admin", lastSeen: Date.now(), self: true }, { id: 2, name: "סבתא", role: "member", lastSeen: Date.now() - 3600e3 * 5, self: false }],
   events: [],
   chars: { active: 3300, limit: 300000 },
   engines: { answer: ["workers-ai:a", "workers-ai:b"], pdf: false },
   usage: { today: 12, limit: 300 },
+  carersRead: false,
   telegram: false,
   limits: { uploadBytes: 10485760 },
 };
@@ -165,7 +168,28 @@ async function main() {
   await page.waitForTimeout(200);
   const hrefs = await page.locator(".msg").last().locator("a").evaluateAll((as) => as.map((a) => a.getAttribute("href")));
   check("links end before the punctuation and phones dial", JSON.stringify(hrefs) === JSON.stringify(["https://example.com/clinic/hours", "https://example.com/a?b=1", "tel:0547434342", "tel:098619854"]), JSON.stringify(hrefs));
+  f.answer = () => "חיוג מהיר *6060, הפניה **21*0501234567#, שעות 8:00 - 12:45, וגם ב-0501234567";
+  await send("קודים");
+  await page.waitForTimeout(200);
+  const last = page.locator(".msg").last();
+  const kept = await last.locator("bdi[dir=ltr]").allInnerTexts();
+  check("dial codes and spaced ranges keep their written order and are not links", JSON.stringify(kept) === JSON.stringify(["*6060", "**21*0501234567#", "8:00 - 12:45"]) && JSON.stringify(await last.locator("a").evaluateAll((as) => as.map((a) => a.getAttribute("href")))) === JSON.stringify(["tel:0501234567"]), JSON.stringify(kept));
   f.answer = (q) => `תשובה ל-${q}`;
+
+  // --- an answer given before the documents changed ---
+  check("no stale note while the documents are unchanged", (await page.locator(".stale").count()) === 0);
+  f.docsChangedAt = Date.now() + 60000;
+  f.canRead = true;
+  await page.reload();
+  await page.waitForSelector("textarea");
+  check("answers older than the last document change say so", (await page.locator(".stale").count()) > 0 && (await page.locator(".docs-at").count()) === 1);
+  await page.getByRole("button", { name: "מסמכים" }).click();
+  await page.waitForSelector(".doc-text");
+  check("family members can read the documents when the owner allows it", (await page.locator(".doc-text").innerText()).includes("16:30") && (await page.locator(".doc-text a").getAttribute("href")) === "tel:0521234567");
+  await page.getByRole("button", { name: "שאלות" }).click();
+  await page.waitForSelector("textarea");
+  f.docsChangedAt = 0;
+  f.canRead = false;
 
   // --- refresh, kept conversation, two tabs ---
   const before = (await texts()).length;
@@ -228,6 +252,7 @@ async function main() {
   await page.waitForSelector("textarea");
   await page.getByRole("button", { name: "ניהול" }).click();
   await page.waitForSelector(".admin");
+  check("the owner has the switch for the documents tab", (await page.locator(".admin").innerText()).includes("יכולים לקרוא"));
   const pasteCard = page.locator(".card").filter({ has: page.locator("input[placeholder='שם המסמך']") });
   check("the paste form starts closed", !(await pasteCard.isVisible()));
   await page.getByRole("button", { name: "כתיבה או הדבקה של טקסט" }).click();

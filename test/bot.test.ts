@@ -594,10 +594,10 @@ describe("the browser page", () => {
     expect(login.setCookie).toMatch(/^__Host-fb_session=[a-f0-9]{64}; Path=\/; Max-Age=\d+; HttpOnly; Secure; SameSite=Strict$/);
     const cookie = login.setCookie.split(";")[0]!;
 
-    expect((await web("/me", { cookie })).body).toEqual({ name: "סבתא רותי", role: "member", documents: 1 });
+    expect((await web("/me", { cookie })).body).toMatchObject({ name: "סבתא רותי", role: "member", documents: 1, canRead: false });
     modelCalls = [];
     const answer = await web("/ask", { cookie, json: { question: "מתי ההופעה?" } });
-    expect(answer.body).toEqual({ ok: true, text: "ההופעה ב‑21:00." });
+    expect(answer.body).toMatchObject({ ok: true, text: "ההופעה ב‑21:00." });
     expect(modelCalls[0]!.body.tools).toBeUndefined();
     expect(modelCalls[0]!.body.contents.at(-1).parts[0].text).toMatch(/סבתא רותי: מתי ההופעה\?$/);
     expect(modelCalls[0]!.body.systemInstruction.parts[0].text).toContain("This channel cannot send reminders");
@@ -760,6 +760,36 @@ describe("the browser page", () => {
     const sent = modelCalls[0]!.body.contents.at(-1).parts[0].text as string;
     expect(sent.match(/\[/g)).toHaveLength(1);
     expect(sent.startsWith("[היום יום ")).toBe(true);
+  });
+
+  it("shows the documents to family members only after the owner allows it, and only the active ones", async () => {
+    const owner = await loadDocument();
+    const member = (await web("/login", { json: { code: JOIN, name: "סבתא" } })).setCookie.split(";")[0]!;
+    expect((await web("/me", { cookie: member })).body.canRead).toBe(false);
+    expect((await web("/documents", { cookie: member })).status).toBe(403);
+    expect((await web("/documents", { cookie: owner })).body.documents).toHaveLength(1);
+    expect((await web("/documents", {})).status).toBe(401);
+
+    expect((await web("/admin/settings", { cookie: member, json: { carersRead: true } })).status).toBe(403);
+    expect((await web("/admin/settings", { cookie: owner, json: { carersRead: true } })).status).toBe(200);
+    const me = (await web("/me", { cookie: member })).body;
+    expect(me.canRead).toBe(true);
+    expect(me.docsChangedAt).toBeGreaterThan(0);
+    const shown = (await web("/documents", { cookie: member })).body.documents;
+    expect(shown).toHaveLength(1);
+    expect(shown[0].text).toContain("ההופעה בשבת");
+
+    // A switched-off document is not shown, exactly as the bot does not answer from it.
+    const id = (await web("/admin/state", { cookie: owner })).body.documents[0].id;
+    await web(`/admin/documents/${id}`, { cookie: owner, method: "PUT", json: { active: false } });
+    expect((await web("/documents", { cookie: member })).body.documents).toEqual([]);
+  });
+
+  it("stamps each web answer with the server's time", async () => {
+    const cookie = await loadDocument();
+    const before = Date.now();
+    const res = await web("/ask", { cookie, json: { question: "מתי ההופעה?" } });
+    expect(res.body.at).toBeGreaterThanOrEqual(before);
   });
 
   it("works with no Telegram token at all", async () => {

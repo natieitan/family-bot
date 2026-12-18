@@ -108,6 +108,11 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
     const state = await stub.webState(token);
     return state ? json(state) : json({ error: "signed out" }, 401);
   }
+  if (path === "/documents" && method === "GET") {
+    const docs = await stub.webDocuments(token);
+    if (docs === null) return json({ error: "signed out" }, 401);
+    return docs === "off" ? json({ error: "off" }, 403) : json({ documents: docs });
+  }
   if (path === "/ask" && method === "POST") {
     const body = await readJson(request);
     const question = typeof body?.question === "string" ? body.question : "";
@@ -157,6 +162,11 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
   if (doc && method === "DELETE") {
     const ok = await stub.adminDeleteDocument(token, Number(doc[1]));
     return json({ ok }, ok ? 200 : 400);
+  }
+  if (path === "/admin/settings" && method === "POST") {
+    const body = await readJson(request);
+    if (typeof body?.carersRead !== "boolean") return json({ error: "bad request" }, 400);
+    return (await stub.adminSetCarersRead(token, body.carersRead)) ? json({ ok: true }) : json({ error: "forbidden" }, 403);
   }
   if (path === "/admin/revoke" && method === "POST") {
     const body = await readJson(request);

@@ -248,6 +248,34 @@ standing instruction had no bounds; verdict wording differed from the night's pr
 eight fixes made and re-checked, then PASS-WITH-NITS; the nit (a new free provider still goes to
 legal) taken.
 
+## D24 — From the best-practice research: what was built the same night
+A research pass on how leading products handle each thing this product does (sources kept in
+the morning report) gave fifteen proposals; the reviewer-critic sorted them. Built, unmarked,
+all reversible:
+- **An honest message when the free allowance is used up.** Only when every engine reports its
+  daily allocation spent (the platform's own "4006" text, not any 429), people are told when the
+  bot will answer again (midnight UTC as a local clock time) and the owner is alerted. A merely
+  busy engine still gets "try again in a few minutes".
+- **The documents, to read.** A "מסמכים" tab shows the active, ready documents as plain text,
+  with no model involved, so it works when nothing answers. Off for family members until the
+  owner ticks the box on his screen; the owner always sees it. Nothing new is exposed: a member
+  can already get any line by asking.
+- **Prefix caching.** Every Workers AI call asks for session affinity so the provider can reuse
+  the shared instructions-and-documents prefix. Whether the two models honour it is not stated
+  in Cloudflare's pages (read 2026-12-18); cached tokens are logged with each answer so the
+  logs will tell. If the option is ever refused, the call is repeated without it and the option
+  is not sent again.
+- **Stale answers.** The page shows when the documents last changed, and an answer given before
+  that says so. Both times are the server's, so a phone in another time zone cannot confuse it.
+- **Written order kept.** Dial codes (`*6060`) and clock ranges with spaces around the dash are
+  shown left to right inside Hebrew lines, as the page already did for phone numbers and links.
+  They are page elements, not invisible characters, so nothing reaches storage or a dial link.
+- **Field borders** now meet 3:1 contrast in both themes; message times are larger.
+Left for the owner (see "Open for the owner"): an answer that survives leaving the page, a
+verified quote under medicine answers, per-person invite links, the Telegram additions. Not
+done on the critic's advice: a service worker (a bad one stays on carers' phones after a fix,
+and an installed iPhone app has its own sign-in).
+
 ## Not done
 - One bot for several families (today: one deployment per family; the single "family" object
   would become one object per family, with per-family codes).

@@ -43,12 +43,25 @@ const postJson = (path, data, method = "POST") =>
  * Punctuation that ends a sentence stays outside the link, and a closing bracket belongs to the
  * address only when the address opened one.
  */
+// In order: a web address; a dial code with * or # (kept whole, never dialled from here); a range
+// of two clock times written with spaces around the dash; a phone number.
+const LINKABLE = /https?:\/\/[^\s<>"]+|(?<![\w*#])[*#][\d*#]{2,}|(?<![\w*#])\d[\d*]*#(?![\w*#])|(?<![\d:])\d{1,2}:\d{2} [-–] \d{1,2}:\d{2}(?![\d:])|(?<![\d*#])(?<!\d-)0\d{1,2}[- ]?\d{3}[- ]?\d{4}(?![\d-])/g;
+
 function linked(text) {
+  // Direction marks have no business in an answer and can make an address read backwards.
+  text = text.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "");
   const parts = [];
   let last = 0;
-  for (const match of text.matchAll(/https?:\/\/[^\s<>"]+|(?<![\d*#-])0\d{1,2}[- ]?\d{3}[- ]?\d{4}(?![\d-])/g)) {
+  for (const match of text.matchAll(LINKABLE)) {
     let found = match[0];
     const isUrl = found.startsWith("http");
+    // A dial code or a spaced range is not a link: it is only kept in its written order.
+    if (!isUrl && !/^0\d{1,2}[- ]?\d{3}[- ]?\d{4}$/.test(found)) {
+      if (match.index > last) parts.push(text.slice(last, match.index));
+      parts.push(el("bdi", { dir: "ltr", text: found }));
+      last = match.index + found.length;
+      continue;
+    }
     if (isUrl) {
       for (;;) {
         const lastChar = found.at(-1);
@@ -170,6 +183,10 @@ function paint(m) {
       saveChat();
     } }));
   }
+  // The documents changed after this answer was given: it may no longer be true.
+  if (m.who === "bot" && !m.wait && !m.failed && m.sat && state.me?.docsChangedAt > m.sat) {
+    m.node.append(el("div", { class: "stale", text: "המסמכים עודכנו אחרי התשובה הזו. כדאי לשאול שוב." }));
+  }
   // The conversation is kept for days: every message says when it was written.
   if (!m.wait && m.at) m.node.append(el("time", { class: "at", text: when(m.at) }));
   return m.node;
@@ -197,7 +214,7 @@ function saveChat() {
   try {
     const mine = state.messages.map((m) => (m.wait
       ? { id: m.id, who: "bot", text: "התשובה לא הגיעה כי הדף נטען מחדש.", failed: true, at: m.at, q: m.q }
-      : { id: m.id, who: m.who, text: m.text, failed: m.failed === true, at: m.at, q: m.failed ? m.q : undefined }));
+      : { id: m.id, who: m.who, text: m.text, failed: m.failed === true, at: m.at, sat: m.sat, q: m.failed ? m.q : undefined }));
     // Another tab of the same person may have written since: keep its messages too.
     const seen = new Set(state.messages.map(rowKey));
     const others = storedRows().filter((m) => !seen.has(rowKey(m)));
@@ -218,6 +235,7 @@ function storedRows() {
         .map((m) => ({
           id: typeof m.id === "string" ? m.id.slice(0, 40) : undefined,
           who: m.who, text: m.text.slice(0, 8000), failed: m.failed === true, at: m.at,
+          sat: typeof m.sat === "number" ? m.sat : undefined,
           q: m.failed === true && typeof m.q === "string" ? m.q.slice(0, 2000) : undefined,
         }))
     : [];
@@ -303,6 +321,9 @@ function renderChat() {
           : null,
       ),
     );
+  }
+  if (state.me.documents && state.me.docsChangedAt) {
+    log.prepend(el("div", { class: "docs-at", text: `המסמכים עודכנו לאחרונה: ${seen(state.me.docsChangedAt)}` }));
   }
   for (const m of state.messages) log.append(paint(m));
 
@@ -398,6 +419,8 @@ async function deliver(question, answer) {
     : res.status === 0 ? "התשובה לא הגיעה. כדאי לבדוק שיש אינטרנט."
     : text || "משהו השתבש אצלי. אפשר לשאול שוב בעוד רגע.";
   if (res.status === 401) answer.q = undefined;
+  // The server's clock, not the phone's: it is compared with the server's time of the last document change.
+  if (typeof body.at === "number") answer.sat = body.at;
   // Keep the view where the reader is unless they were already at the bottom.
   const log = state.chat?.log;
   const atBottom = log ? log.scrollHeight - log.scrollTop - log.clientHeight < 80 : false;
@@ -427,7 +450,9 @@ function header() {
     "header",
     { class: "bar" },
     el("h1", { text: "העוזר המשפחתי" }),
-    state.me.role === "admin" ? el("div", { class: "tabs" }, tab("chat", "שאלות"), tab("admin", "ניהול")) : el("span", { class: "who", text: state.me.name }),
+    state.me.role === "admin" || state.me.canRead
+      ? el("div", { class: "tabs" }, tab("chat", "שאלות"), state.me.canRead ? tab("docs", "מסמכים") : null, state.me.role === "admin" ? tab("admin", "ניהול") : null)
+      : el("span", { class: "who", text: state.me.name }),
     el("button", {
       class: "quiet", type: "button", text: "יציאה",
       onclick: async (event) => {
@@ -460,7 +485,38 @@ function show(view) {
   }
   clearTimeout(pollTimer);
   if (view === "admin") loadAdmin();
+  else if (view === "docs") loadDocs();
   else renderChat();
+}
+
+// --- the documents, to read ------------------------------------------------------
+// What the assistant answers from, shown as it is. It needs no model, so it works when the
+// assistant cannot answer. The owner decides whether family members see it.
+
+async function loadDocs() {
+  const res = await api("/documents");
+  if (res.status === 401) return start();
+  if (state.view !== "docs") return;
+  const body = el("div", { class: "admin" });
+  if (!res.ok) {
+    body.append(el("p", { class: "hint", text: res.status === 0 ? NO_CONNECTION : "אי אפשר להציג את המסמכים כרגע." }));
+  } else if (!res.body.documents.length) {
+    body.append(el("p", { class: "hint", text: "עוד אין מסמכים פעילים." }));
+  } else {
+    body.append(el("p", { class: "hint", text: "זה מה שהעוזר קורא. אפשר לקרוא כאן גם כשהוא לא עונה." }));
+    for (const doc of res.body.documents) {
+      body.append(
+        el(
+          "section",
+          { class: "card" },
+          el("h2", { text: doc.title }),
+          el("div", { class: "meta", text: `עודכן: ${seen(doc.updatedAt)}` }),
+          el("div", { class: "doc-text" }, ...linked(doc.text)),
+        ),
+      );
+    }
+  }
+  app.replaceChildren(header(), body);
 }
 
 // --- the owner's screen ----------------------------------------------------------
@@ -602,6 +658,18 @@ function renderAdmin() {
     loadAdmin();
   });
 
+  const carersRead = el("input", { type: "checkbox", checked: a.carersRead });
+  carersRead.addEventListener("change", async () => {
+    const res = await postJson("/admin/settings", { carersRead: carersRead.checked });
+    if (res.status === 401 || res.status === 403) return start();
+    if (!res.ok) {
+      carersRead.checked = !carersRead.checked;
+      return flash(NO_CONNECTION);
+    }
+    flash(carersRead.checked ? "נשמר ✓ בני המשפחה רואים עכשיו את לשונית ״מסמכים״" : "נשמר ✓ המסמכים מוצגים רק לכם");
+    state.me.canRead = true;
+  });
+
   const pasteTitle = el("input", { type: "text", maxlength: "80", placeholder: "שם המסמך", "aria-label": "שם המסמך" });
   const pasteText = el("textarea", { class: "sheet", placeholder: "כותבים או מדביקים כאן את העובדות. שורה לכל עובדה עובדת הכי טוב.", "aria-label": "טקסט המסמך" });
   const paste = el(
@@ -638,6 +706,7 @@ function renderAdmin() {
       : "טקסט שכותבים או מדביקים, או קובץ טקסט, נשמר בדיוק כמו שהוא. PDF לא נתמך כרגע: מעתיקים ממנו את הטקסט ומדביקים כאן. העוזר עונה רק לפי מסמכים פעילים." }),
     el("p", { class: "hint", text: `בשימוש: ${a.chars.active.toLocaleString("he")} מתוך ${a.chars.limit.toLocaleString("he")} תווים פעילים.` }),
     el("div", { class: "row" }, upload, pasteButton, file),
+    el("label", { class: "check" }, carersRead, "בני המשפחה יכולים לקרוא את המסמכים הפעילים בעצמם (לשונית ״מסמכים״), גם כשהעוזר לא עונה"),
     uploadError,
     paste,
     ...(a.documents.length ? a.documents.map(documentCard) : [el("p", { class: "hint", text: "עוד אין מסמכים." })]),
@@ -722,7 +791,7 @@ async function start() {
   } catch {
     // keep the default
   }
-  show(view === "admin" && state.me.role === "admin" ? "admin" : "chat");
+  show(view === "admin" && state.me.role === "admin" ? "admin" : view === "docs" && state.me.canRead ? "docs" : "chat");
 }
 
 start();

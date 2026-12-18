@@ -507,6 +507,7 @@ export class Store {
 
   private touchDocs(): void {
     this.setSetting("docs_version", String(Number(this.getSetting("docs_version") ?? 0) + 1));
+    this.setSetting("docs_changed_at", String(Date.now()));
   }
 
   createDocument(d: { title: string; name: string; mime: string; bytes: number; tgFileId?: string; now: number }): number {
@@ -543,8 +544,15 @@ export class Store {
   }
 
   /** What the model reads: ready, switched-on documents. */
-  activeSheets(): { title: string; text: string }[] {
-    return this.all<{ title: string; text: string }>("SELECT title, sheet AS text FROM documents WHERE status = 'ready' AND active = 1 ORDER BY id ASC");
+  activeSheets(): { title: string; text: string; updatedAt: number }[] {
+    return this.all<{ title: string; text: string; updatedAt: number }>(
+      "SELECT title, sheet AS text, updated_at AS updatedAt FROM documents WHERE status = 'ready' AND active = 1 ORDER BY id ASC",
+    );
+  }
+
+  /** When what the bot answers from last changed (an edit, a switch, a deletion). 0 before the first change. */
+  docsChangedAt(): number {
+    return Number(this.getSetting("docs_changed_at") ?? 0);
   }
 
   docsVersion(): string {

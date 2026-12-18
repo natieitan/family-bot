@@ -49,7 +49,7 @@ export interface Completion {
   calls: ToolCall[];
   /** end: finished · tools: wants tool results · length: cut off · blocked: the provider refused the content. */
   stop: "end" | "tools" | "length" | "blocked";
-  usage: { input: number; output: number };
+  usage: { input: number; output: number; cached?: number };
   raw: unknown;
 }
 
@@ -60,6 +60,8 @@ export class EngineError extends Error {
     readonly engine: string,
     readonly kind: EngineErrorKind,
     readonly status?: number,
+    /** True only when the provider said its free daily allowance is used up, not merely "slow down". */
+    readonly spent = false,
   ) {
     super(`${engine}: ${kind}${status ? ` (${status})` : ""}`);
   }
@@ -228,7 +230,7 @@ export class GeminiEngine implements Engine {
 
 /** The part of the platform's AI binding this engine uses. */
 export interface WorkersAiBinding {
-  run(model: string, input: Record<string, unknown>): Promise<unknown>;
+  run(model: string, input: Record<string, unknown>, options?: { extraHeaders?: Record<string, string> }): Promise<unknown>;
 }
 
 interface ChatMessage {
@@ -293,26 +295,19 @@ export class WorkersAiEngine implements Engine {
       input.tools = req.tools.map((t) => ({ type: "function", function: { name: t.name, description: t.description, parameters: t.parameters } }));
     }
 
+    // The system prompt (instructions and documents) is the same for every question, so the
+    // provider can reuse its work on that prefix when calls are routed alike. If the option is
+    // ever refused, it is dropped for good and the call repeated without it: caching is a saving,
+    // never a reason for the bot to stop answering.
     let raw: unknown;
-    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      raw = await Promise.race([
-        this.ai.run(this.model, input),
-        new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new EngineError(this.id, "timeout")), req.timeoutMs))),
-      ]);
+      raw = await this.run(input, req.timeoutMs, !WorkersAiEngine.affinityRefused);
     } catch (err) {
-      if (err instanceof EngineError) throw err;
-      // The platform reports problems as text; only its first words are logged.
-      const detail = String(err instanceof Error ? err.message : err).replace(/\s+/g, " ").slice(0, 120);
-      log("engine_error", { engine: this.id, detail });
-      const kind: EngineErrorKind =
-        /daily|allocation|quota|limit|429|4006/i.test(detail) ? "quota"
-        : /deprecated|not found|no such model|5007|410|invalid|400/i.test(detail) ? "bad_request"
-        : /capacity|overloaded|unavailable|timeout|3040|50\d/i.test(detail) ? "busy"
-        : "other";
-      throw new EngineError(this.id, kind);
-    } finally {
-      clearTimeout(timer);
+      const refused = err instanceof EngineError && !WorkersAiEngine.affinityRefused && (err.kind === "bad_request" || err.kind === "other");
+      if (!refused) throw err;
+      raw = await this.run(input, req.timeoutMs, false);
+      WorkersAiEngine.affinityRefused = true;
+      log("affinity_dropped", { engine: this.id });
     }
 
     // Current models answer in the chat-completion shape; older ones with { response, tool_calls }.
@@ -320,7 +315,7 @@ export class WorkersAiEngine implements Engine {
       choices?: { message?: { content?: string | null; tool_calls?: { id?: string; function?: { name?: string; arguments?: unknown } }[] }; finish_reason?: string }[];
       response?: string | null;
       tool_calls?: { name?: string; arguments?: unknown }[];
-      usage?: { prompt_tokens?: number; completion_tokens?: number };
+      usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } };
     };
     const choice = data.choices?.[0];
     const text = String(choice?.message?.content ?? data.response ?? "").trim();
@@ -330,7 +325,36 @@ export class WorkersAiEngine implements Engine {
     const stop: Completion["stop"] = calls.length ? "tools" : choice?.finish_reason === "length" ? "length" : "end";
     // An empty reply with nothing to do is a hiccup, not an answer: let the next engine try.
     if (stop !== "tools" && !text) throw new EngineError(this.id, "other");
-    return { text, calls, stop, usage: { input: data.usage?.prompt_tokens ?? 0, output: data.usage?.completion_tokens ?? 0 }, raw: null };
+    const cached = data.usage?.prompt_tokens_details?.cached_tokens ?? 0;
+    return { text, calls, stop, usage: { input: data.usage?.prompt_tokens ?? 0, output: data.usage?.completion_tokens ?? 0, ...(cached ? { cached } : {}) }, raw: null };
+  }
+
+  /** Set once the platform refuses the routing option; it is not sent again until the Worker restarts. */
+  static affinityRefused = false;
+
+  private async run(input: Record<string, unknown>, timeoutMs: number, affinity: boolean): Promise<unknown> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      return await Promise.race([
+        affinity ? this.ai.run(this.model, input, { extraHeaders: { "x-session-affinity": "family-bot" } }) : this.ai.run(this.model, input),
+        new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new EngineError(this.id, "timeout")), timeoutMs))),
+      ]);
+    } catch (err) {
+      if (err instanceof EngineError) throw err;
+      // The platform reports problems as text; only its first words are logged.
+      const detail = String(err instanceof Error ? err.message : err).replace(/\s+/g, " ").slice(0, 120);
+      log("engine_error", { engine: this.id, detail });
+      // "4006: you have used up your daily free allocation": no retry helps until the daily reset.
+      const spent = /daily free allocation|used up your daily|\b4006\b/i.test(detail);
+      const kind: EngineErrorKind =
+        /daily|allocation|quota|limit|429|4006/i.test(detail) ? "quota"
+        : /deprecated|not found|no such model|5007|410|invalid|400/i.test(detail) ? "bad_request"
+        : /capacity|overloaded|unavailable|timeout|3040|50\d/i.test(detail) ? "busy"
+        : "other";
+      throw new EngineError(this.id, kind, undefined, spent);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 }
 
@@ -369,6 +393,13 @@ export function parseChain(spec: string, keys: EngineKeys): Engine[] {
 export class ChainExhausted extends Error {
   constructor(readonly failures: EngineError[]) {
     super(`all engines failed: ${failures.map((f) => f.message).join("; ") || "none configured"}`);
+  }
+  /**
+   * True when every engine that was tried said its daily allowance is used up. Only then is
+   * "come back after the reset" the honest answer; one busy engine among them means "try again".
+   */
+  get allowanceSpent(): boolean {
+    return this.failures.length > 0 && this.failures.every((f) => f.spent);
   }
   /** True when a key was rejected or a request malformed: someone has to fix the setup. */
   get needsOwner(): boolean {

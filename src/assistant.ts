@@ -12,7 +12,7 @@ export interface ToolHandlers {
 
 export interface AssistantResult {
   text: string;
-  usage: { input: number; output: number };
+  usage: { input: number; output: number; cached?: number };
 }
 
 export interface KnowledgeDoc {
@@ -178,7 +178,7 @@ export async function answer(args: {
   turns.push({ role: "user", text: args.userText });
 
   const tools = args.handlers ? TOOLS : [];
-  const usage = { input: 0, output: 0 };
+  const usage: { input: number; output: number; cached?: number } = { input: 0, output: 0 };
   let text = "";
 
   for (let round = 1; round <= MAX_ROUNDS; round++) {
@@ -195,6 +195,7 @@ export async function answer(args: {
     });
     usage.input += response.usage.input;
     usage.output += response.usage.output;
+    if (response.usage.cached) usage.cached = (usage.cached ?? 0) + response.usage.cached;
     if (response.text) text = response.text;
 
     if (response.stop === "blocked") return { text: "על זה אני לא יכול לענות.", usage };

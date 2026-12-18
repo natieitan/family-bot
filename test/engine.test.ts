@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EngineError, parseChain, WorkersAiEngine, type WorkersAiBinding } from "../src/engine";
+import { ChainExhausted, EngineError, parseChain, WorkersAiEngine, type WorkersAiBinding } from "../src/engine";
 
 const TOOL = { name: "create_reminder", description: "x", parameters: { type: "object", properties: {} } };
 const base = { system: "sys", tools: [], maxOutputTokens: 100, timeoutMs: 1000 };
@@ -69,6 +69,46 @@ describe("WorkersAiEngine", () => {
     expect(await kind(new Error("Model has been deprecated"))).toBe("bad_request");
     expect(await kind({ choices: [{ message: { content: "" } }] })).toBe("other");
     expect(await kind(new Promise(() => undefined))).toBe("timeout");
+  });
+
+  it("knows a used-up daily allowance from a passing refusal", async () => {
+    const fail = async (message: string) => {
+      try {
+        await new WorkersAiEngine("m", binding(new Error(message)), false).complete({ ...base, turns: [{ role: "user", text: "x" }] });
+      } catch (err) {
+        return err as EngineError;
+      }
+      throw new Error("no error");
+    };
+    const spent = await fail("4006: you have used up your daily free allocation of 10,000 neurons");
+    const slowDown = await fail("429: rate limit exceeded, slow down");
+    const full = await fail("3040: Capacity temporarily exceeded");
+    expect([spent.spent, slowDown.spent, full.spent]).toEqual([true, false, false]);
+    // "Back after the reset" is said only when every engine is out; one that is merely busy means "try again".
+    expect(new ChainExhausted([spent, spent]).allowanceSpent).toBe(true);
+    expect(new ChainExhausted([spent, full]).allowanceSpent).toBe(false);
+    expect(new ChainExhausted([slowDown]).allowanceSpent).toBe(false);
+    expect(new ChainExhausted([]).allowanceSpent).toBe(false);
+  });
+
+  it("asks for prefix caching, and drops the option for good if the platform refuses it", async () => {
+    WorkersAiEngine.affinityRefused = false;
+    const seen: (string | undefined)[] = [];
+    const picky: WorkersAiBinding = {
+      run: async (_model, _input, options) => {
+        seen.push(options?.extraHeaders?.["x-session-affinity"]);
+        if (options) throw new Error("unknown option extraHeaders");
+        return { choices: [{ message: { content: "שלום" } }], usage: { prompt_tokens: 9000, completion_tokens: 5, prompt_tokens_details: { cached_tokens: 8000 } } };
+      },
+    };
+    const engine = new WorkersAiEngine("m", picky, false);
+    const first = await engine.complete({ ...base, turns: [{ role: "user", text: "x" }] });
+    expect(first.text).toBe("שלום");
+    expect(first.usage.cached).toBe(8000);
+    await engine.complete({ ...base, turns: [{ role: "user", text: "y" }] });
+    // Tried with the option once, repeated without it, and never sent it again.
+    expect(seen).toEqual(["family-bot", undefined, undefined]);
+    WorkersAiEngine.affinityRefused = false;
   });
 
   it("refuses a file, which these models cannot read", async () => {

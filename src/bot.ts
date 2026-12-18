@@ -94,6 +94,7 @@ const TEXT = {
   rateLimited: "הגענו למכסת השאלות לשעה הזו. נסו שוב בעוד כמה דקות.",
   dailyLimit: "עניתי היום על הרבה שאלות ואני צריך הפסקה עד מחר. בינתיים אפשר לשאול את מי ששלח לכם את הקישור.",
   busy: "אני עמוס כרגע. נסו שוב בעוד כמה דקות, ואם זה דחוף, שאלו את מי ששלח לכם את הקישור.",
+  allowanceSpent: (until: string) => `עניתי היום על כל השאלות שאני יכול, ואחזור לענות ב‑${until}. עד אז אפשר לשאול את מי ששלח לכם את הקישור.`,
   unavailable: "אני לא עובד כרגע בגלל תקלה, וכבר דיווחתי עליה. בינתיים אפשר לשאול את מי ששלח לכם את הקישור.",
   failed: "משהו השתבש אצלי. נסו שוב בעוד רגע.",
   remindersKept: "שינויים בתזכורות נשמרו: ‎/reminders",
@@ -123,6 +124,8 @@ interface Question {
 export interface AskResult {
   ok: boolean;
   text: string;
+  /** Server time of the answer, so the page can tell an answer given before the documents changed. */
+  at?: number;
 }
 
 function displayName(user: TgUser | undefined): string {
@@ -279,6 +282,12 @@ export class FamilyBot extends DurableObject<Env> {
   }
 
   /** Why a question may not go to a model right now, or null when it may. */
+  /** When the providers' daily allowance starts again (midnight UTC), as a local clock time. */
+  private resetTime(): string {
+    const now = new Date();
+    return localParts(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1), this.tz).time;
+  }
+
   private refusal(chatId: number, question: string, now: number): string | null {
     if (question.length > LIMITS.maxQuestionChars) return TEXT.tooLong;
     if (this.store.inboxPending(chatId) >= LIMITS.pendingPerChat) return TEXT.stillWorking;
@@ -313,7 +322,10 @@ export class FamilyBot extends DurableObject<Env> {
     } catch (err) {
       let apology = TEXT.failed;
       if (err instanceof ChainExhausted) {
-        apology = err.needsOwner ? TEXT.unavailable : TEXT.busy;
+        apology = err.needsOwner ? TEXT.unavailable : err.allowanceSpent ? TEXT.allowanceSpent(this.resetTime()) : TEXT.busy;
+        if (err.allowanceSpent) {
+          await this.notifyOwner("allowance_spent", `⚠️ המכסה היומית החינמית של המודלים נגמרה, והבוט לא עונה עד ${this.resetTime()}. מי ששואל מקבל הודעה על כך.`);
+        }
         if (err.needsOwner) {
           await this.notifyOwner("engines_broken", "⚠️ הבוט לא מצליח לפנות לאף מודל. בדרך כלל זה מפתח API שגוי או חסר, או שם מודל שכבר לא קיים. הפרטים ביומן של Cloudflare.");
         }
@@ -719,9 +731,35 @@ export class FamilyBot extends DurableObject<Env> {
     return s.code_hash === (await sha256Hex(`code:${current}`)) ? s : undefined;
   }
 
-  async webState(token: string): Promise<{ name: string; role: string; documents: number } | null> {
+  async webState(token: string): Promise<{ name: string; role: string; documents: number; canRead: boolean; docsChangedAt: number } | null> {
     const s = await this.session(token);
-    return s ? { name: s.name, role: s.role, documents: this.store.activeSheets().length } : null;
+    if (!s) return null;
+    return {
+      name: s.name, role: s.role, documents: this.store.activeSheets().length,
+      canRead: this.carersMayRead || s.role === "admin", docsChangedAt: this.store.docsChangedAt(),
+    };
+  }
+
+  /** The owner's switch: may signed-in family members read the documents themselves? Off until he turns it on. */
+  private get carersMayRead(): boolean {
+    return this.store.getSetting("carers_read") === "1";
+  }
+
+  /**
+   * The documents the bot answers from, as text, for reading when no model answers.
+   * null: not signed in. "off": the owner has not allowed it. Only active, ready documents.
+   */
+  async webDocuments(token: string): Promise<{ title: string; text: string; updatedAt: number }[] | "off" | null> {
+    const s = await this.session(token);
+    if (!s) return null;
+    if (!this.carersMayRead && s.role !== "admin") return "off";
+    return this.store.activeSheets();
+  }
+
+  async adminSetCarersRead(token: string, on: boolean): Promise<boolean> {
+    if (!(await this.admin(token))) return false;
+    this.store.setSetting("carers_read", on ? "1" : "0");
+    return true;
   }
 
   async webLogout(token: string): Promise<void> {
@@ -747,7 +785,7 @@ export class FamilyBot extends DurableObject<Env> {
     this.store.recordUsage(chatId, now);
     this.webOpen.set(chatId, open + 1);
     try {
-      return await this.ask(chatId, s.name, text, false);
+      return { ...(await this.ask(chatId, s.name, text, false)), at: Date.now() };
     } finally {
       const left = (this.webOpen.get(chatId) ?? 1) - 1;
       if (left > 0) this.webOpen.set(chatId, left);
@@ -769,6 +807,7 @@ export class FamilyBot extends DurableObject<Env> {
       events: this.store.recentEvents(15),
       chars: { active: this.store.activeChars(), limit: LIMITS.activeChars },
       engines: { answer: this.engines(this.env.MODEL_CHAIN).map((e) => e.id), pdf: this.pdfEngines().length > 0 },
+      carersRead: this.carersMayRead,
       usage: { today: this.store.usageSince(Date.now() - DAY), limit: LIMITS.questionsPerDay },
       telegram: this.tg !== null,
       limits: { uploadBytes: LIMITS.uploadBytes },

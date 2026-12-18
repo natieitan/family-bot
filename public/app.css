@@ -1,12 +1,12 @@
 :root {
-  --ground: #f6f4ef; --surface: #ffffff; --ink: #1d2a26; --soft: #5b6b65; --line: #dfdcd3;
+  --ground: #f6f4ef; --surface: #ffffff; --ink: #1d2a26; --soft: #5b6b65; --line: #dfdcd3; --field: #848c88;
   --accent: #2f5d50; --accent-ink: #ffffff; --mine: #e3efe9; --warn: #9a3b2c; --warn-bg: #fbeeea;
   --ok: #2f5d50; --note: #7a5c12; --note-bg: #fbf3dc;
   font-family: "Assistant", "Heebo", "Rubik", -apple-system, "Segoe UI", "Arial Hebrew", Arial, sans-serif;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --ground: #111a17; --surface: #18231f; --ink: #e8eeeb; --soft: #9fb0a9; --line: #2a3832;
+    --ground: #111a17; --surface: #18231f; --ink: #e8eeeb; --soft: #9fb0a9; --line: #2a3832; --field: #6f837b;
     --accent: #6cc2a6; --accent-ink: #0d1613; --mine: #20332c; --warn: #eb927f; --warn-bg: #2c1915;
     --ok: #6cc2a6; --note: #dcc07a; --note-bg: #2a2413;
   }
@@ -22,7 +22,7 @@ button.quiet { border: none; background: none; color: var(--soft); padding: .3re
 button.danger { color: var(--warn); border-color: var(--warn); }
 button:disabled { opacity: .5; cursor: default; }
 input[type="text"], input[type="password"], textarea {
-  width: 100%; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); padding: .65rem .8rem;
+  width: 100%; border: 1px solid var(--field); border-radius: 12px; background: var(--surface); padding: .65rem .8rem;
 }
 textarea { resize: vertical; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -83,7 +83,7 @@ noscript { display: block; padding: 2rem 1rem; text-align: center; }
 
 /* "hidden" wins over any display rule above (cards and errors are flex or block). */
 [hidden] { display: none !important; }
-.msg .at { display: block; margin-top: .25rem; font-size: .72rem; color: var(--soft); font-style: normal; direction: ltr; text-align: end; }
+.msg .at { display: block; margin-top: .25rem; font-size: .8rem; color: var(--soft); font-style: normal; direction: ltr; text-align: end; }
 .msg .again { display: block; margin-top: .5rem; min-height: 2.6rem; padding: .3rem .9rem; border-radius: 999px; border: 1px solid var(--warn); background: transparent; color: var(--warn); font: inherit; }
 .empty { white-space: pre-line; }
 .flash { position: fixed; inset-inline: 1rem; top: 1rem; z-index: 10; padding: .7rem 1rem; border-radius: 12px; background: var(--ink); color: var(--ground); text-align: center; }
@@ -92,3 +92,12 @@ noscript { display: block; padding: 2rem 1rem; text-align: center; }
 .chips button { min-height: 2.9rem; padding: .4rem 1rem; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; }
 .center .hint { color: var(--soft); font-size: .9rem; margin: -.4rem 0 0; }
 .bar button { min-height: 2.75rem; min-width: 2.75rem; }
+input[type="checkbox"] { width: 1.3rem; height: 1.3rem; accent-color: var(--accent); flex: none; }
+.msg .stale { margin-top: .4rem; font-size: .85rem; color: var(--note); background: var(--note-bg); border-radius: 8px; padding: .2rem .5rem; }
+.docs-at { align-self: center; font-size: .82rem; color: var(--soft); }
+.doc-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7; }
+.doc-text a { color: var(--accent); direction: ltr; unicode-bidi: isolate; }
+.card h2 { margin: 0; }
+.bar h1 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tabs button { padding-inline: .7rem; white-space: nowrap; }
+.bar > button { white-space: nowrap; flex: none; }
