@@ -194,6 +194,17 @@ Measured the same day on the owner's five-page document, one call each: about 78
 question on Gemma 4 26B and about 197 on GPT-OSS 120B, against 10,000 free per day: roughly
 130 questions a day, fewer when the second model answers.
 
+## D20 — The bot does not know what already happened; the second model is marked (OWNER, 2026-12-18)
+Three carers share one child's nightly pill and each talks to the bot separately. The
+instructions now say the bot cannot know whether a medicine was already given or a child
+collected: it gives what the documents prescribe and says to check with whoever was with the
+child, never a bare yes. Checked on Gemma 4 26B with the owner's document: five such questions
+answered that way, ordinary questions unchanged.
+In the same check GPT-OSS 120B, the second model, said the bag was "with grandma, who is with
+the children today" on a Friday evening when the plan puts them with the aunt and uncle, and
+did not say it could not know. It is therefore marked as a last-resort model (`~` in
+`MODEL_CHAIN`): its answers end with a line saying to verify important details.
+
 ## Not done
 - One bot for several families (today: one deployment per family; the single "family" object
   would become one object per family, with per-family codes).
