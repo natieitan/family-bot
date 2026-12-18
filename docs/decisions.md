@@ -45,7 +45,9 @@ ways twelve questions did not.
 ## D5 — Two codes: one for the family, one for the owner
 A bot's username and a page's address are public, so anyone can reach them. `JOIN_CODE` lets a
 chat or a browser in; `ADMIN_CODE` makes its holder the owner (documents, who is connected,
-alerts). Both are 16+ random characters carried inside links. Wrong codes get no reply in
+alerts). Both are random characters carried inside links or typed on the page; the bot refuses
+to run unless each is at least 8 characters and the two differ (OWNER, 2026-12-18: the reviewer
+asked for 16, the owner ruled 8 as enough for random codes). Wrong codes get no reply in
 Telegram and one neutral answer on the page; five tries an hour per chat or address; many
 attempts alert the owner but lock nothing. Revoking bars that chat from rejoining.
 This replaced "the first private chat to join is the owner", which a stranger with the family

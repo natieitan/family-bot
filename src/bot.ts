@@ -179,12 +179,13 @@ export class FamilyBot extends DurableObject<Env> {
   }
 
   /**
-   * The two access codes, or nothing at all when they are not safe to use: a missing, short or
+   * The two access codes, or nothing at all when they are not safe to use: a missing, short (under
+   * eight characters, the owner's ruling of 2026-12-18) or
    * oddly-formed code, or the same value for both (which would make every family member the owner).
    * The dashboard accepts anything, so this is the only place the rules are enforced.
    */
   private codes(): { join: string; admin: string } | null {
-    const ok = (c: string | undefined): c is string => !!c && /^[A-Za-z0-9_-]{16,64}$/.test(c);
+    const ok = (c: string | undefined): c is string => !!c && /^[A-Za-z0-9_-]{8,64}$/.test(c);
     const { JOIN_CODE: join, ADMIN_CODE: admin } = this.env;
     if (ok(join) && ok(admin) && join !== admin) return { join, admin };
     if (join || admin) log("codes_misconfigured", { join: ok(join), admin: ok(admin), same: !!join && join === admin });

@@ -415,12 +415,19 @@ describe("misconfigured codes", () => {
 
   it("lets nobody in when both codes are the same, when one is too short, or when one is missing", async () => {
     const same = "same-code-for-both-0001";
-    for (const [join, admin, tryCode] of [[same, same, same], ["short", ADMIN, "short"], ["", ADMIN, ADMIN], [JOIN, "", JOIN]] as const) {
+    for (const [join, admin, tryCode] of [[same, same, same], ["seven77", ADMIN, "seven77"], ["", ADMIN, ADMIN], [JOIN, "", JOIN]] as const) {
       await withCodes(join, admin, async () => {
         const stub = bot();
         expect(await stub.webLogin(tryCode, "x", `addr-${join}-${admin}`)).toBeNull();
       });
     }
+  });
+
+  it("accepts codes of eight characters, the shortest allowed", async () => {
+    await withCodes("eight888", "owner999", async () => {
+      expect((await bot().webLogin("eight888", "x", "addr-8"))?.role).toBe("member");
+      expect((await bot().webLogin("owner999", "x", "addr-9"))?.role).toBe("admin");
+    });
   });
 
   it("drops existing sessions while the codes are unsafe", async () => {

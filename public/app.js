@@ -55,7 +55,17 @@ function codeFromLink() {
 
 function renderLogin(code) {
   const name = el("input", { type: "text", autocomplete: "given-name", maxlength: "40", required: true });
-  const codeInput = el("input", { type: "password", autocomplete: "off", value: code, required: true });
+  const codeInput = el("input", { type: "password", autocomplete: "off", autocapitalize: "none", spellcheck: "false", dir: "ltr", value: code, required: true });
+  // The code is hidden like a password; the eye shows it, to check what was typed.
+  const eye = el("button", {
+    class: "quiet eye", type: "button", "aria-pressed": "false", text: "הצגה",
+    onclick: () => {
+      const show = codeInput.type === "password";
+      codeInput.type = show ? "text" : "password";
+      eye.setAttribute("aria-pressed", String(show));
+      eye.textContent = show ? "הסתרה" : "הצגה";
+    },
+  });
   const error = el("div", { class: "error", hidden: true });
   const submit = el("button", { class: "primary", type: "submit", text: "כניסה" });
   const form = el(
@@ -78,7 +88,7 @@ function renderLogin(code) {
     el("h1", { text: "העוזר המשפחתי" }),
     el("p", { text: "עונה על שאלות מתוך המסמכים של המשפחה." }),
     el("label", {}, "איך קוראים לך?", name),
-    code ? null : el("label", {}, "קוד כניסה", codeInput),
+    code ? null : el("label", {}, "קוד כניסה", el("span", { class: "reveal" }, codeInput, eye)),
     error,
     submit,
   );

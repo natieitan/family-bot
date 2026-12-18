@@ -74,3 +74,7 @@ ul.plain li span { margin-inline-end: auto; }
 .ltr { direction: ltr; unicode-bidi: isolate; }
 ul.plain.events li { align-items: flex-start; }
 ul.plain.events li span { white-space: pre-wrap; }
+.reveal { position: relative; display: block; }
+/* The code is typed left to right, so the button sits at the right edge, clear of the text. */
+.reveal input { padding-right: 4.2rem; }
+.reveal .eye { position: absolute; top: 0; bottom: 0; right: .3rem; font-size: .85rem; font-weight: 700; color: var(--accent); }
