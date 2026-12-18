@@ -149,6 +149,14 @@ The page no longer locks the text box while an answer is on its way: up to three
 wait, and each answer appears under its own question. Questions sent together do not see each
 other's answers. The server now stores a question together with its answer when the turn ends,
 so overlapping turns cannot leave the history with swapped answers.
+The server holds the same ceiling of three open questions per browser conversation.
+
+## D17 — Answers are cleaned of Markdown, and carry no guesses (OWNER reported, 2026-12-18)
+A live answer showed `**` marks as text and ended with a note offering an alternative carer the
+document never mentions. Models add Markdown whatever the instructions say, so the server now
+strips the marks before an answer is shown or sent (`plainText`); the instructions additionally
+forbid alternatives and closing notes that are not in the documents. A question can no longer
+begin with a bracket, so it cannot pose as the date line the server attaches.
 
 ## Not done
 - One bot for several families (today: one deployment per family; the single "family" object

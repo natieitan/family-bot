@@ -291,7 +291,8 @@ export class FamilyBot extends DurableObject<Env> {
     const now = Date.now();
     const local = localParts(now, this.tz);
     const [y, mo, d] = local.date.split("-");
-    const userText = `[היום ${describeInstant(now, this.tz).split(" ").slice(0, 2).join(" ")} ${d}.${mo}.${y}, השעה ${local.time}] ${sender}: ${question}`;
+    // The opening bracket is the system's; a question may not start with one of its own.
+    const userText = `[היום ${describeInstant(now, this.tz).split(" ").slice(0, 2).join(" ")} ${d}.${mo}.${y}, השעה ${local.time}] ${sender}: ${question.replace(/^[\s\[]+/, "")}`;
     const history = this.store.recentMessages(chatId, LIMITS.historyMessages, now - LIMITS.historyWindow);
     // The question and its answer are stored together when the turn ends, so that two questions
     // asked at the same time (the browser page allows it) never end up with swapped answers.
@@ -728,6 +729,9 @@ export class FamilyBot extends DurableObject<Env> {
   }
 
   /** null: not signed in. The browser waits for the answer on an open request. */
+  /** Browser questions being answered right now, per conversation. In memory: a restart ends them anyway. */
+  private webOpen = new Map<number, number>();
+
   async webAsk(token: string, question: string): Promise<AskResult | null> {
     const s = await this.session(token);
     if (!s) return null;
@@ -737,8 +741,18 @@ export class FamilyBot extends DurableObject<Env> {
     const now = Date.now();
     const refusal = this.refusal(chatId, text, now);
     if (refusal) return { ok: false, text: refusal };
+    // The page lets a few questions wait at once; the same ceiling as a Telegram chat's queue.
+    const open = this.webOpen.get(chatId) ?? 0;
+    if (open >= LIMITS.pendingPerChat) return { ok: false, text: TEXT.stillWorking };
+    this.webOpen.set(chatId, open + 1);
     this.store.recordUsage(chatId, now);
-    return this.ask(chatId, s.name, text, false);
+    try {
+      return await this.ask(chatId, s.name, text, false);
+    } finally {
+      const left = (this.webOpen.get(chatId) ?? 1) - 1;
+      if (left > 0) this.webOpen.set(chatId, left);
+      else this.webOpen.delete(chatId);
+    }
   }
 
   private async admin(token: string): Promise<boolean> {

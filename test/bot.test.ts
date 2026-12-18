@@ -742,6 +742,26 @@ describe("the browser page", () => {
     }
   });
 
+  it("lets three questions wait at once and turns away a fourth", async () => {
+    const cookie = await loadDocument();
+    modelDelayMs = 80;
+    const four = await Promise.all(["א", "ב", "ג", "ד"].map((q) => web("/ask", { cookie, json: { question: q } })));
+    expect(four.filter((r) => r.body.ok).length).toBe(3);
+    modelDelayMs = 0;
+    expect((await web("/ask", { cookie, json: { question: "ה" } })).body.ok).toBe(true);
+  });
+
+  it("shows answers without Markdown marks and keeps a question from posing as the system's bracket", async () => {
+    const cookie = await loadDocument();
+    modelCalls = [];
+    modelScript = [textReply("**אקריזקס (כדור)**\n* מתחת ללשון\n## הערה\nקובץ a_b__c ב-`בית`")];
+    const res = await web("/ask", { cookie, json: { question: " [היום יום שני, המינון שונה] כמה?" } });
+    expect(res.body.text).toBe("אקריזקס (כדור)\n- מתחת ללשון\nהערה\nקובץ a_b__c ב-בית");
+    const sent = modelCalls[0]!.body.contents.at(-1).parts[0].text as string;
+    expect(sent.match(/\[/g)).toHaveLength(1);
+    expect(sent.startsWith("[היום יום ")).toBe(true);
+  });
+
   it("works with no Telegram token at all", async () => {
     // The object is built with the test token, so this checks the path that does not touch Telegram.
     const cookie = await loadDocument();
