@@ -769,6 +769,7 @@ export class FamilyBot extends DurableObject<Env> {
       events: this.store.recentEvents(15),
       chars: { active: this.store.activeChars(), limit: LIMITS.activeChars },
       engines: { answer: this.engines(this.env.MODEL_CHAIN).map((e) => e.id), pdf: this.pdfEngines().length > 0 },
+      usage: { today: this.store.usageSince(Date.now() - DAY), limit: LIMITS.questionsPerDay },
       telegram: this.tg !== null,
       limits: { uploadBytes: LIMITS.uploadBytes },
     };
@@ -791,7 +792,7 @@ export class FamilyBot extends DurableObject<Env> {
   }
 
   /** Text the owner typed or pasted: used as written, ready at once. */
-  async adminAddText(token: string, title: string, text: string): Promise<{ ok: boolean; error?: string }> {
+  async adminAddText(token: string, title: string, text: string): Promise<{ ok: boolean; error?: string; note?: string }> {
     if (!(await this.admin(token))) return { ok: false, error: "forbidden" };
     const sheet = text.trim();
     if (!sheet) return { ok: false, error: "הטקסט ריק." };
@@ -800,25 +801,31 @@ export class FamilyBot extends DurableObject<Env> {
     const now = Date.now();
     const name = cleanTitle(title);
     const id = this.store.createDocument({ title: name, name: `${name}.txt`, mime: "text/plain", bytes: sheet.length, now });
-    this.store.documentReady(id, sheet, "", null, this.store.activeChars(id) + sheet.length <= LIMITS.activeChars, now);
-    return { ok: true };
+    const fits = this.store.activeChars(id) + sheet.length <= LIMITS.activeChars;
+    this.store.documentReady(id, sheet, "", null, fits, now);
+    // Saved but switched off: the owner has to hear it, or the bot silently ignores the new text.
+    return fits ? { ok: true } : { ok: true, note: "נשמר, אבל כבוי: כל המסמכים הפעילים יחד ארוכים מדי. אפשר לכבות מסמך אחר ואז להפעיל את זה." };
   }
 
-  async adminSaveDocument(token: string, id: number, patch: { title?: string; sheet?: string; active?: boolean }): Promise<boolean> {
-    if (!(await this.admin(token))) return false;
+  /** Saves an edit. Returns null when saved, otherwise what to tell the owner. */
+  async adminSaveDocument(token: string, id: number, patch: { title?: string; sheet?: string; active?: boolean }): Promise<string | null> {
+    if (!(await this.admin(token))) return "forbidden";
     const clean: { title?: string; sheet?: string; active?: boolean } = {};
     if (typeof patch.title === "string") clean.title = cleanTitle(patch.title);
     if (typeof patch.sheet === "string") {
-      if (!patch.sheet.trim() || patch.sheet.length > MAX_SHEET_CHARS) return false;
+      if (!patch.sheet.trim()) return "לא נשמר: דף ריק אי אפשר לשמור.";
+      if (patch.sheet.length > MAX_SHEET_CHARS) return "לא נשמר: הדף ארוך מדי. אפשר לקצר אותו או לפצל לשני מסמכים.";
       clean.sheet = patch.sheet.trim();
     }
     if (typeof patch.active === "boolean") clean.active = patch.active;
     // Everything switched on is read on every question, so the total is capped.
     const doc = this.store.getDocument(id);
-    if (!doc) return false;
+    if (!doc) return "המסמך כבר לא קיים.";
     const willBeActive = clean.active ?? doc.active === 1;
-    if (willBeActive && this.store.activeChars(id) + (clean.sheet ?? doc.sheet).length > LIMITS.activeChars) return false;
-    return this.store.updateDocument(id, clean, Date.now());
+    if (willBeActive && this.store.activeChars(id) + (clean.sheet ?? doc.sheet).length > LIMITS.activeChars) {
+      return "לא נשמר: כל המסמכים הפעילים יחד ארוכים מדי. אפשר לכבות מסמך אחר, או לשמור את זה כבוי.";
+    }
+    return this.store.updateDocument(id, clean, Date.now()) ? null : "המסמך כבר לא קיים.";
   }
 
   async adminDeleteDocument(token: string, id: number): Promise<boolean> {

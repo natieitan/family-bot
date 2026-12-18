@@ -38,14 +38,31 @@ async function api(path, options = {}) {
 const postJson = (path, data, method = "POST") =>
   api(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(data) });
 
-/** Text with web addresses turned into links, built from nodes. */
+/**
+ * Text with web addresses turned into links and phone numbers into tap-to-call, built from nodes.
+ * Punctuation that ends a sentence stays outside the link, and a closing bracket belongs to the
+ * address only when the address opened one.
+ */
 function linked(text) {
   const parts = [];
   let last = 0;
-  for (const match of text.matchAll(/https?:\/\/[^\s<>"]+/g)) {
+  for (const match of text.matchAll(/https?:\/\/[^\s<>"]+|(?<![\d*#-])0\d{1,2}[- ]?\d{3}[- ]?\d{4}(?![\d-])/g)) {
+    let found = match[0];
+    const isUrl = found.startsWith("http");
+    if (isUrl) {
+      for (;;) {
+        const lastChar = found.at(-1);
+        if (".,;:!?'\"״׳".includes(lastChar)) found = found.slice(0, -1);
+        else if (lastChar === ")" && !found.includes("(")) found = found.slice(0, -1);
+        else if (lastChar === "]" && !found.includes("[")) found = found.slice(0, -1);
+        else break;
+      }
+    }
     if (match.index > last) parts.push(text.slice(last, match.index));
-    parts.push(el("a", { href: match[0], target: "_blank", rel: "noopener noreferrer", text: match[0] }));
-    last = match.index + match[0].length;
+    parts.push(isUrl
+      ? el("a", { href: found, target: "_blank", rel: "noopener noreferrer", text: found })
+      : el("a", { class: "tel", href: `tel:${found.replace(/[- ]/g, "")}`, text: found }));
+    last = match.index + found.length;
   }
   if (last < text.length) parts.push(text.slice(last));
   return parts;
@@ -83,7 +100,7 @@ function renderOffline() {
 }
 
 function renderLogin(code, kept = {}) {
-  const name = el("input", { type: "text", autocomplete: "given-name", maxlength: "40", required: true, value: kept.name ?? "" });
+  const name = el("input", { type: "text", autocomplete: "given-name", maxlength: "40", required: true, value: kept.name ?? "", placeholder: "למשל: סבתא רותי" });
   const codeInput = el("input", { type: "password", autocomplete: "off", autocapitalize: "none", autocorrect: "off", spellcheck: "false", dir: "ltr", value: code, required: true });
   // The code is hidden like a password; the eye shows it, to check what was typed.
   const eye = el("button", {
@@ -123,6 +140,7 @@ function renderLogin(code, kept = {}) {
     el("p", { text: "עונה על שאלות מתוך המסמכים של המשפחה." }),
     el("label", {}, "איך קוראים לך?", name),
     code ? null : el("label", {}, "קוד כניסה", el("span", { class: "reveal" }, codeInput, eye)),
+    code ? null : el("p", { class: "hint", text: "את הקוד מקבלים ממי שהזמין אתכם." }),
     error,
     submit,
   );
@@ -171,31 +189,43 @@ function when(at) {
 // the page simply works as before.
 const KEPT = { key: "fb_chat", messages: 60, ms: 7 * 24 * 60 * 60 * 1000 };
 
+/** Each message carries an id from the moment it is created, so every tab knows it as the same one. */
+const rowKey = (m) => m.id ?? `${m.at}|${m.who}`;
+const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+
 function saveChat() {
   try {
-    const rows = state.messages
-      .slice(-KEPT.messages)
-      .map((m) => (m.wait
-        ? { who: "bot", text: "התשובה לא הגיעה כי הדף נטען מחדש.", failed: true, at: m.at, q: m.q }
-        : { who: m.who, text: m.text, failed: m.failed === true, at: m.at, q: m.failed ? m.q : undefined }));
+    const mine = state.messages.map((m) => (m.wait
+      ? { id: m.id, who: "bot", text: "התשובה לא הגיעה כי הדף נטען מחדש.", failed: true, at: m.at, q: m.q }
+      : { id: m.id, who: m.who, text: m.text, failed: m.failed === true, at: m.at, q: m.failed ? m.q : undefined }));
+    // Another tab of the same person may have written since: keep its messages too.
+    const seen = new Set(state.messages.map(rowKey));
+    const others = storedRows().filter((m) => !seen.has(rowKey(m)));
+    const rows = [...others, ...mine].sort((a, b) => a.at - b.at).slice(-KEPT.messages);
     localStorage.setItem(KEPT.key, JSON.stringify(rows));
   } catch {
     // nothing kept; not an error
   }
 }
 
+/** What is in storage, checked: only the two senders, only text, nothing older than the limit. */
+function storedRows() {
+  const rows = JSON.parse(localStorage.getItem(KEPT.key) || "[]");
+  const since = Date.now() - KEPT.ms;
+  return Array.isArray(rows)
+    ? rows
+        .filter((m) => m && (m.who === "me" || m.who === "bot") && typeof m.text === "string" && typeof m.at === "number" && m.at > since)
+        .map((m) => ({
+          id: typeof m.id === "string" ? m.id.slice(0, 40) : undefined,
+          who: m.who, text: m.text.slice(0, 8000), failed: m.failed === true, at: m.at,
+          q: m.failed === true && typeof m.q === "string" ? m.q.slice(0, 2000) : undefined,
+        }))
+    : [];
+}
+
 function loadChat() {
   try {
-    const rows = JSON.parse(localStorage.getItem(KEPT.key) || "[]");
-    const since = Date.now() - KEPT.ms;
-    const kept = Array.isArray(rows)
-      ? rows
-          .filter((m) => m && (m.who === "me" || m.who === "bot") && typeof m.text === "string" && m.at > since)
-          .map((m) => ({
-            who: m.who, text: m.text.slice(0, 8000), failed: m.failed === true, at: m.at,
-            q: m.failed === true && typeof m.q === "string" ? m.q.slice(0, 2000) : undefined,
-          }))
-      : [];
+    const kept = storedRows();
     // What is too old leaves the device, not only the screen.
     if (kept.length) localStorage.setItem(KEPT.key, JSON.stringify(kept));
     else localStorage.removeItem(KEPT.key);
@@ -210,6 +240,11 @@ function forgetPerson() {
   forgetChat();
   state.draft = "";
   state.view = "chat";
+  try {
+    sessionStorage.removeItem("fb_view");
+  } catch {
+    // nothing kept
+  }
   state.admin = null;
   drafts.clear();
 }
@@ -224,11 +259,27 @@ function forgetChat() {
 }
 
 // Signing out in one tab empties the others too, so none of them can write the conversation back.
+// Another tab wrote a message: show it here too, without touching what is being typed.
 window.addEventListener("storage", (event) => {
-  if (event.key === KEPT.key && event.newValue === null && state.messages.length) {
+  if (event.key !== KEPT.key || !state.me) return;
+  if (event.newValue === null) {
+    if (!state.messages.length) return;
     state.messages = [];
-    if (state.me && state.view === "chat") renderChat();
+  } else {
+    const have = new Set(state.messages.map(rowKey));
+    let fresh = [];
+    try {
+      fresh = storedRows().filter((m) => !have.has(rowKey(m)));
+    } catch {
+      return;
+    }
+    if (!fresh.length) return;
+    state.messages = [...state.messages, ...fresh].sort((a, b) => a.at - b.at);
   }
+  const log = state.chat?.log;
+  if (state.view !== "chat" || !log) return;
+  if (state.messages.length) log.replaceChildren(...state.messages.map(paint));
+  else renderChat();
 });
 
 function waitingCount() {
@@ -246,15 +297,24 @@ function renderChat() {
         state.me.documents
           ? "כותבים שאלה למטה, כמו בהודעה. למשל: מתי אוספים היום?\nהתשובה מגיעה תוך כמה שניות עד דקה.\nאין כאן תזכורות: העוזר עונה רק כששואלים אותו."
           : state.me.role === "admin" ? "עוברים ל״ניהול״ ומעלים קובץ טקסט או מדביקים טקסט." : "כשמי ששלח לכם את הקישור יוסיף מידע, אפשר יהיה לשאול.",
+        // Questions that fit most family documents; a tap asks one.
+        state.me.documents
+          ? el("div", { class: "chips" }, ...SUGGESTIONS.map((q) => el("button", { type: "button", text: q, onclick: () => ask(q) })))
+          : null,
       ),
     );
   }
   for (const m of state.messages) log.append(paint(m));
 
-  const input = el("textarea", { rows: "1", maxlength: "2000", placeholder: "לשאול משהו…", "aria-label": "שאלה" });
+  const input = el("textarea", { rows: "1", maxlength: "2000", "aria-label": "שאלה" });
   input.value = state.draft;
   const send = el("button", { class: "primary", type: "submit", text: "שליחה" });
-  input.addEventListener("input", () => { state.draft = input.value; });
+  // The box grows with the text up to its CSS ceiling, so a long question can be read before sending.
+  const fit = () => {
+    input.style.height = "auto";
+    input.style.height = `${input.scrollHeight + 2}px`;
+  };
+  input.addEventListener("input", () => { state.draft = input.value; fit(); });
   input.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
@@ -270,6 +330,7 @@ function renderChat() {
         if (ask(input.value)) {
           input.value = "";
           state.draft = "";
+          fit();
         }
         input.focus();
       },
@@ -277,11 +338,23 @@ function renderChat() {
     input,
     send,
   );
-  state.chat = { log, send };
-  send.disabled = waitingCount() >= MAX_WAITING;
+  state.chat = { log, send, input };
+  syncComposer();
   app.replaceChildren(header(), log, form);
+  fit();
   log.scrollTop = log.scrollHeight;
-  input.focus();
+  // On a phone, focusing opens the keyboard over the screen the person has not read yet.
+  if (!matchMedia("(pointer: coarse)").matches) input.focus();
+}
+
+const SUGGESTIONS = ["מה התוכנית להיום?", "מתי אוספים היום?", "מה צריך לזכור הערב?"];
+
+/** The send button and the hint in the box say whether another question can go out now. */
+function syncComposer() {
+  if (!state.chat) return;
+  const full = waitingCount() >= MAX_WAITING;
+  state.chat.send.disabled = full;
+  state.chat.input.placeholder = full ? "מחכים לתשובות. אפשר לשאול עוד כשאחת תגיע." : "לשאול משהו…";
 }
 
 // Sends one question. Returns false when it was not sent, so the text stays in the box.
@@ -289,9 +362,10 @@ function renderChat() {
 function ask(text) {
   const question = text.trim();
   if (!question || waitingCount() >= MAX_WAITING) return false;
-  const mine = { who: "me", text: question, at: Date.now() };
-  const answer = { who: "bot", text: "חושב…", wait: true, at: Date.now(), q: question };
-  const { log, send } = state.chat;
+  const mine = { id: newId(), who: "me", text: question, at: Date.now() };
+  // One millisecond later, so sorting by time always keeps the answer under its question.
+  const answer = { id: newId(), who: "bot", text: "חושב…", wait: true, at: mine.at + 1, q: question };
+  const { log } = state.chat;
   log.querySelector(".empty")?.remove();
   state.messages.push(mine);
   log.append(paint(mine));
@@ -299,7 +373,7 @@ function ask(text) {
   state.messages.push(answer);
   log.append(paint(answer));
   log.scrollTop = log.scrollHeight;
-  send.disabled = waitingCount() >= MAX_WAITING;
+  syncComposer();
   saveChat();
   deliver(question, answer);
   return true;
@@ -319,7 +393,6 @@ async function deliver(question, answer) {
   const text = typeof body.text === "string" && body.text.trim() ? body.text : "";
   answer.wait = false;
   answer.failed = !res.ok || body.ok === false || !text;
-  answer.at = Date.now();
   answer.text =
     res.status === 401 ? "צריך להיכנס שוב."
     : res.status === 0 ? "התשובה לא הגיעה. כדאי לבדוק שיש אינטרנט."
@@ -342,7 +415,7 @@ async function deliver(question, answer) {
   }
   if (state.messages.includes(answer)) saveChat();
   if (log && atBottom) log.scrollTop = log.scrollHeight;
-  if (state.chat) state.chat.send.disabled = waitingCount() >= MAX_WAITING;
+  syncComposer();
 }
 
 // --- shared header -------------------------------------------------------------
@@ -357,7 +430,15 @@ function header() {
     state.me.role === "admin" ? el("div", { class: "tabs" }, tab("chat", "שאלות"), tab("admin", "ניהול")) : el("span", { class: "who", text: state.me.name }),
     el("button", {
       class: "quiet", type: "button", text: "יציאה",
-      onclick: async () => {
+      onclick: async (event) => {
+        // Signing out erases the kept conversation, so one stray tap must not do it.
+        const button = event.currentTarget;
+        if (button.dataset.sure !== "1") {
+          button.dataset.sure = "1";
+          button.textContent = "לצאת?";
+          setTimeout(() => { button.dataset.sure = ""; button.textContent = "יציאה"; }, 4000);
+          return;
+        }
         const res = await postJson("/logout", {});
         // Signed out only when the server said so (or the session was already dead): otherwise the
         // next person to open the page on this device would still be signed in as this one.
@@ -372,6 +453,11 @@ function header() {
 
 function show(view) {
   state.view = view;
+  try {
+    sessionStorage.setItem("fb_view", view);
+  } catch {
+    // the view is simply not remembered
+  }
   clearTimeout(pollTimer);
   if (view === "admin") loadAdmin();
   else renderChat();
@@ -382,7 +468,7 @@ function show(view) {
 let pollTimer = 0;
 const drafts = new Map();
 
-async function loadAdmin() {
+async function loadAdmin(fromPoll = false) {
   const res = await api("/admin/state");
   if (res.status === 401 || res.status === 403) return start();
   if (!res.ok) {
@@ -390,11 +476,17 @@ async function loadAdmin() {
     state.view = "chat";
     return renderChat();
   }
+  const typing = fromPoll && app.contains(document.activeElement) && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName);
+  // A background refresh waits while the owner is typing: redrawing would erase unsaved fields.
+  if (typing) {
+    pollTimer = setTimeout(() => loadAdmin(true), 6000);
+    return;
+  }
   state.admin = res.body;
   if (state.view !== "admin") return;
   renderAdmin();
   // While a document is being processed, keep looking until it is ready.
-  if (state.admin.documents.some((d) => d.status === "processing")) pollTimer = setTimeout(loadAdmin, 6000);
+  if (state.admin.documents.some((d) => d.status === "processing")) pollTimer = setTimeout(() => loadAdmin(true), 6000);
 }
 
 const STATUS = { processing: "בעיבוד…", ready: "מוכן", failed: "נכשל" };
@@ -409,39 +501,50 @@ function documentCard(doc) {
     el("div", { class: "meta" }, el("bdi", { text: doc.sourceName }), doc.chars ? ` · ${doc.chars.toLocaleString("he")} תווים` : ""),
   );
   if (doc.status === "processing") {
-    card.append(el("div", { class: "meta", text: doc.error || "הופך את הקובץ לדף עובדות. זה לוקח עד כמה דקות; אפשר להשאיר את העמוד פתוח." }));
+    card.append(el("div", { class: "meta", text: doc.error || "הופך את הקובץ לדף עובדות. זה לוקח כמה דקות, ואפשר לסגור את העמוד בינתיים." }));
   }
   if (doc.status === "failed") card.append(el("div", { class: "error", text: doc.error || "העיבוד נכשל." }));
 
   if (doc.status === "ready") {
     if (!doc.engine) card.append(el("div", { class: "meta", text: "קובץ טקסט: נטען כמו שנכתב, בלי שכתוב." }));
     else if (doc.review === "") card.append(el("div", { class: "review clean", text: "✓ נבדק מול המקור, לא נמצאו הבדלים." }));
-    else if (doc.review === null) card.append(el("div", { class: "review", text: "הדף לא נבדק מול המקור (המודלים לא היו זמינים). כדאי לעבור עליו." }));
+    else if (doc.review === null) card.append(el("div", { class: "review", text: "דף העובדות לא נבדק מול המקור (המודלים לא היו זמינים). כדאי לעבור עליו." }));
     else card.append(el("div", { class: "review", text: `הערות מהבדיקה מול המקור. כדאי לתקן בדף למטה:\n${doc.review}` }));
 
     const sheet = el("textarea", { class: "sheet", "aria-label": "דף העובדות" });
     sheet.value = drafts.get(doc.id) ?? doc.sheet;
     sheet.addEventListener("input", () => drafts.set(doc.id, sheet.value));
     const active = el("input", { type: "checkbox", checked: doc.active });
+    const saveError = el("div", { class: "error", hidden: true });
     card.append(
-      el("div", { class: "meta", text: "זה מה שהבוט קורא. אפשר לתקן כאן ישירות." }),
+      el("div", { class: "meta", text: "זה מה שהעוזר קורא. אפשר לתקן כאן ישירות." }),
       sheet,
       el(
         "div",
         { class: "row" },
-        el("label", { class: "check" }, active, "הבוט משתמש במסמך"),
+        el("label", { class: "check" }, active, "פעיל: העוזר עונה לפיו"),
         el("span", { class: "grow" }),
         el("button", {
           class: "primary", type: "button", text: "שמירה",
           onclick: async (event) => {
-            event.target.disabled = true;
+            const button = event.currentTarget;
+            button.disabled = true;
+            saveError.hidden = true;
             const res = await postJson(`/admin/documents/${doc.id}`, { title: title.value, sheet: sheet.value, active: active.checked }, "PUT");
-            if (res.ok) drafts.delete(doc.id);
-            else alert("השמירה נכשלה. הדף ריק, ארוך מדי, או שכל המסמכים הפעילים יחד ארוכים מדי.");
+            if (res.status === 401 || res.status === 403) return start();
+            if (!res.ok) {
+              button.disabled = false;
+              saveError.hidden = false;
+              saveError.textContent = res.status === 0 ? NO_CONNECTION : res.body.error || "לא נשמר. אפשר לנסות שוב.";
+              return;
+            }
+            drafts.delete(doc.id);
+            flash("נשמר ✓");
             loadAdmin();
           },
         }),
       ),
+      saveError,
     );
   }
   card.append(
@@ -458,11 +561,20 @@ function documentCard(doc) {
   return card;
 }
 
+/** "לפני 5 דקות", "היום 14:05", "18.12 14:05". */
+function seen(at) {
+  const minutes = Math.round((Date.now() - at) / 60000);
+  if (minutes < 2) return "עכשיו";
+  if (minutes < 60) return `לפני ${minutes} דקות`;
+  return new Date(at).toDateString() === new Date().toDateString() ? `היום ${when(at)}` : when(at);
+}
+
 function renderAdmin() {
   const a = state.admin;
   const file = el("input", { type: "file", accept: a.engines.pdf ? ".pdf,.txt,.md,application/pdf,text/plain,text/markdown" : ".txt,.md,text/plain,text/markdown", hidden: true });
   const uploadError = el("div", { class: "error", hidden: true });
-  const upload = el("button", { class: "primary", type: "button", text: a.engines.pdf ? "העלאת מסמך" : "העלאת קובץ טקסט", onclick: () => file.click() });
+  const uploadLabel = a.engines.pdf ? "העלאת מסמך" : "העלאת קובץ טקסט";
+  const upload = el("button", { class: "primary", type: "button", text: uploadLabel, onclick: () => file.click() });
   file.addEventListener("change", async () => {
     const chosen = file.files[0];
     if (!chosen) return;
@@ -479,9 +591,13 @@ function renderAdmin() {
       headers: { "content-type": chosen.type || "application/octet-stream", "x-file-name": encodeURIComponent(chosen.name) },
       body: chosen,
     });
+    if (res.status === 401 || res.status === 403) return start();
     if (!res.ok) {
+      upload.disabled = false;
+      upload.textContent = uploadLabel;
       uploadError.hidden = false;
-      uploadError.textContent = res.body.error || "ההעלאה נכשלה.";
+      uploadError.textContent = res.status === 0 ? NO_CONNECTION : res.body.error || "ההעלאה נכשלה. אפשר לנסות שוב.";
+      return;
     }
     loadAdmin();
   });
@@ -497,13 +613,16 @@ function renderAdmin() {
       class: "primary", type: "button", text: "שמירה",
       onclick: async (event) => {
         event.target.disabled = true;
+        const button = event.currentTarget;
         const res = await postJson("/admin/texts", { title: pasteTitle.value, text: pasteText.value });
+        if (res.status === 401 || res.status === 403) return start();
         if (!res.ok) {
-          event.target.disabled = false;
+          button.disabled = false;
           uploadError.hidden = false;
-          uploadError.textContent = res.body.error || "השמירה נכשלה.";
+          uploadError.textContent = res.status === 0 ? NO_CONNECTION : res.body.error || "לא נשמר. אפשר לנסות שוב.";
           return;
         }
+        flash(res.body.note || "נשמר ✓");
         loadAdmin();
       },
     })),
@@ -515,8 +634,9 @@ function renderAdmin() {
     {},
     el("h2", { text: "מסמכים" }),
     el("p", { class: "hint", text: a.engines.pdf
-      ? "הכי אמין: לכתוב או להדביק טקסט, או להעלות קובץ טקסט; הם נטענים כמו שהם. קובץ PDF הופך לדף עובדות ונבדק מול המקור, וכדאי לעבור עליו. הבוט עונה רק לפי מסמכים מוכנים ומסומנים."
-      : "כותבים או מדביקים טקסט, או מעלים קובץ טקסט; הם נטענים כמו שהם. PDF לא נתמך כרגע: מעתיקים ממנו את הטקסט ומדביקים כאן. הבוט עונה רק לפי מסמכים מוכנים ומסומנים." }),
+      ? "טקסט שכותבים או מדביקים נשמר בדיוק כמו שהוא, וזו הדרך הכי אמינה. קובץ PDF הופך לדף עובדות, וכדאי לעבור עליו. העוזר עונה רק לפי מסמכים פעילים."
+      : "טקסט שכותבים או מדביקים, או קובץ טקסט, נשמר בדיוק כמו שהוא. PDF לא נתמך כרגע: מעתיקים ממנו את הטקסט ומדביקים כאן. העוזר עונה רק לפי מסמכים פעילים." }),
+    el("p", { class: "hint", text: `בשימוש: ${a.chars.active.toLocaleString("he")} מתוך ${a.chars.limit.toLocaleString("he")} תווים פעילים.` }),
     el("div", { class: "row" }, upload, pasteButton, file),
     uploadError,
     paste,
@@ -527,7 +647,7 @@ function renderAdmin() {
     el("button", {
       class: "danger", type: "button", text: "ניתוק",
       onclick: async () => {
-        if (!confirm(`לנתק את ${label}?`)) return;
+        if (!confirm(kind === "chat" ? "לנתק את הצ'אט ולחסום אותו? התזכורות שלו יבוטלו." : `לנתק את ${label}? כדי לחזור צריך להיכנס שוב עם הקוד.`)) return;
         await postJson("/admin/revoke", { kind, id });
         loadAdmin();
       },
@@ -540,7 +660,12 @@ function renderAdmin() {
       "ul",
       { class: "plain" },
       ...a.sessions.map((s) =>
-        el("li", {}, el("span", { text: `דפדפן: ${s.name}${s.role === "admin" ? " (ניהול)" : ""}` }), s.self ? el("span", { class: "meta", text: "הדפדפן הזה" }) : revoke("session", s.id, s.name)),
+        el(
+          "li",
+          {},
+          el("span", {}, `${s.name}${s.role === "admin" ? " (ניהול)" : ""}`, el("span", { class: "meta", text: ` · באתר · נראה לאחרונה ${seen(s.lastSeen)}` })),
+          s.self ? el("span", { class: "meta", text: "זה אתם" }) : revoke("session", s.id, s.name),
+        ),
       ),
       ...a.chats.map((c) =>
         el(
@@ -551,14 +676,16 @@ function renderAdmin() {
         ),
       ),
     ),
+    el("p", { class: "hint", text: "ניתוק מוציא מכשיר אחד, ומי שמחזיק בקוד יכול להיכנס שוב. כדי לסיים את הגישה של כולם מחליפים את JOIN_CODE ב‑Cloudflare: כל מי שנכנס איתו מנותק מיד." }),
   );
 
   const engines = el(
     "section",
     {},
     el("h2", { text: "מודלים" }),
-    el("p", { class: "hint", text: a.engines.answer.length ? "לפי סדר הניסיון:" : "לא הוגדר מפתח למודל, ולכן הבוט לא יכול לענות." }),
+    el("p", { class: "hint", text: a.engines.answer.length ? "לפי סדר הניסיון:" : "לא הוגדר מפתח למודל, ולכן העוזר לא יכול לענות." }),
     el("div", { class: "meta ltr", text: a.engines.answer.join("  →  ") }),
+    el("p", { class: "hint", text: `שאלות ב‑24 השעות האחרונות: ${a.usage.today} מתוך ${a.usage.limit}. המודלים החינמיים מספיקים בפועל לכ‑130 שאלות ביום על מסמך של חמישה עמודים, ופחות כשהמסמכים ארוכים יותר.` }),
     el("p", { class: "hint", text: a.telegram ? "טלגרם מחובר." : "טלגרם לא מחובר: העמוד עובד, תזכורות לא." }),
   );
 
@@ -589,7 +716,13 @@ async function start() {
   }
   state.me = res.body;
   if (!state.messages.length) state.messages = loadChat();
-  show(state.view === "admin" && state.me.role === "admin" ? "admin" : "chat");
+  let view = state.view;
+  try {
+    view = sessionStorage.getItem("fb_view") || view;
+  } catch {
+    // keep the default
+  }
+  show(view === "admin" && state.me.role === "admin" ? "admin" : "chat");
 }
 
 start();

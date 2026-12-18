@@ -121,11 +121,17 @@ ${knowledge}
  */
 export function plainText(text: string): string {
   return text
-    // Bold only where it stands as a word or phrase of its own, so a code such as **21*0501234567# stays as written.
-    .replace(/(^|[\s(])\*\*(?=\S)([^*\n]*?\S)\*\*(?=$|[\s.,:;!?)])/gm, "$1$2")
+    // A fenced block keeps its lines and loses the fence.
+    .replace(/^[ \t]*```[^\n]*\n?/gm, "")
+    // [label](address) becomes the label and the address on its own line, where a link is tappable.
+    .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, (_m, label: string, url: string) => (label.trim() === url ? url : `${label.trim()}\n${url}`))
+    // Bold only where it stands as a word or phrase of its own (after a space, a bracket or a Hebrew
+    // prefix letter), so a code such as **21*0501234567# stays as written.
+    .replace(/(^|[\s(\u0590-\u05FF])\*\*(?=\S)([^*\n]*?\S)\*\*(?=$|[\s.,:;!?)])/gm, "$1$2")
     .replace(/(^|\s)__([^_\n]+)__(?=\s|[.,:;!?)]|$)/g, "$1$2")
     .replace(/`([^`\n]+)`/g, "$1")
     .replace(/^[ \t]*#{1,6}[ \t]+/gm, "")
+    .replace(/^[ \t]*>[ \t]?/gm, "")
     .replace(/^([ \t]*)\*[ \t]+/gm, "$1- ")
     .trim();
 }

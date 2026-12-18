@@ -205,6 +205,35 @@ the children today" on a Friday evening when the plan puts them with the aunt an
 did not say it could not know. It is therefore marked as a last-resort model (`~` in
 `MODEL_CHAIN`): its answers end with a line saying to verify important details.
 
+## D21 — These documents may go to free model tiers; the night's work is decided with the fleet (OWNER, 2026-12-18)
+The owner ruled that the family's documents are not sensitive enough to keep away from free
+model tiers, Google's included ("אני לא רואה בעיה עם פרטים כאלה שיגיעו למודלים חינמיים"). This
+supersedes the default in D8 and the caution in D14 for this family's documents. Free only and
+no payment method on any service stand as before. He also asked for the "later" list of D19 to
+be built, for the agents, skills and method of his other project to be brought into this
+repository, for a search for a free PDF-to-text route, a test of the answering models, and
+research into how the best products do each thing built here; and said to take decisions with
+the fleet wherever stuck while he was away (about eight hours).
+
+## D22 — The "later" list of the fleet round
+Built from D19's second group, unmarked (the owner can veto any of it):
+- Phone numbers in answers dial on a tap; a link ends before sentence punctuation.
+- `plainText` also handles Markdown links, fences, quotes and bold after a Hebrew prefix letter,
+  and has unit tests (test/assistant.test.ts).
+- Empty state offers three questions to tap; the text box grows with the text; the keyboard is
+  not opened on a phone before the person taps; the box says why sending is paused at three.
+- Sign-in says where the code comes from; sign-out asks once ("לצאת?") because it erases the
+  kept conversation.
+- Two tabs of the same person merge their conversations instead of overwriting.
+- The owner's screen: a save says "נשמר ✓" or why it failed (the server now returns the reason),
+  a text saved switched-off says so, the background refresh waits while the owner types, each
+  person shows when last seen, today's question count and the active-characters figure are
+  shown, a refresh stays on the screen.
+- Not built: a "disconnect everyone" button. Disconnecting does not end access while the shared
+  code is unchanged; the screen now says that changing JOIN_CODE is what ends it.
+- scripts/page-check.cjs: 31 browser checks of the page against a faked API, run by hand
+  (Playwright is not a project dependency, so it is not in `npm test` or CI).
+
 ## Not done
 - One bot for several families (today: one deployment per family; the single "family" object
   would become one object per family, with per-family codes).

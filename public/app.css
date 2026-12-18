@@ -87,3 +87,8 @@ noscript { display: block; padding: 2rem 1rem; text-align: center; }
 .msg .again { display: block; margin-top: .5rem; min-height: 2.6rem; padding: .3rem .9rem; border-radius: 999px; border: 1px solid var(--warn); background: transparent; color: var(--warn); font: inherit; }
 .empty { white-space: pre-line; }
 .flash { position: fixed; inset-inline: 1rem; top: 1rem; z-index: 10; padding: .7rem 1rem; border-radius: 12px; background: var(--ink); color: var(--ground); text-align: center; }
+.msg a.tel { direction: ltr; unicode-bidi: isolate; white-space: nowrap; }
+.chips { display: flex; flex-direction: column; gap: .5rem; margin-top: 1rem; }
+.chips button { min-height: 2.9rem; padding: .4rem 1rem; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; }
+.center .hint { color: var(--soft); font-size: .9rem; margin: -.4rem 0 0; }
+.bar button { min-height: 2.75rem; min-width: 2.75rem; }

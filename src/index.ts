@@ -138,7 +138,7 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
   if (path === "/admin/texts" && method === "POST") {
     if (!(await stub.adminState(token))) return json({ error: "forbidden" }, 403);
     const body = await readJson(request, MAX_TEXT_JSON_BYTES);
-    if (!body || typeof body.text !== "string") return json({ error: "bad request" }, 400);
+    if (!body || typeof body.text !== "string") return json({ error: "הטקסט ארוך מדי. אפשר לפצל אותו לשני מסמכים." }, 400);
     const result = await stub.adminAddText(token, typeof body.title === "string" ? body.title : "", body.text);
     return json(result, result.ok ? 200 : result.error === "forbidden" ? 403 : 400);
   }
@@ -146,13 +146,13 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
   if (doc && method === "PUT") {
     if (!(await stub.adminState(token))) return json({ error: "forbidden" }, 403);
     const body = await readJson(request, MAX_TEXT_JSON_BYTES);
-    if (!body) return json({ error: "bad request" }, 400);
-    const ok = await stub.adminSaveDocument(token, Number(doc[1]), {
+    if (!body) return json({ error: "לא נשמר: הדף ארוך מדי." }, 400);
+    const problem = await stub.adminSaveDocument(token, Number(doc[1]), {
       title: typeof body.title === "string" ? body.title : undefined,
       sheet: typeof body.sheet === "string" ? body.sheet : undefined,
       active: typeof body.active === "boolean" ? body.active : undefined,
     });
-    return json({ ok }, ok ? 200 : 400);
+    return problem === null ? json({ ok: true }) : json({ ok: false, error: problem }, problem === "forbidden" ? 403 : 400);
   }
   if (doc && method === "DELETE") {
     const ok = await stub.adminDeleteDocument(token, Number(doc[1]));
