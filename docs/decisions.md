@@ -234,6 +234,20 @@ Built from D19's second group, unmarked (the owner can veto any of it):
 - scripts/page-check.cjs: 31 browser checks of the page against a faked API, run by hand
   (Playwright is not a project dependency, so it is not in `npm test` or CI).
 
+## D23 — The repository carries its own method, personas and skills (OWNER asked, 2026-12-18)
+AGENTS.md (the work method, with CLAUDE.md pointing to it), nine personas in .claude/agents
+(ciso, reviewer-critic, qa-tester, ux-designer, copywriter, pm, architect, developer, legal) and
+nine skills in .claude/skills, rewritten for this product from the owner's other project, so
+that nothing outside this repository is needed. Left out: the media, SEO, content and data
+personas and skills, and the other project's hooks and routines (listed for the owner in the
+morning report; a push guard that refuses `main` without a reviewer's PASS is the one most
+worth adding).
+Review record: reviewer-critic, BLOCK on first read (the file both allowed and forbade pushing
+`main`; the review-record rule looped; legal's scope covered things never sent to legal; the
+standing instruction had no bounds; verdict wording differed from the night's practice), all
+eight fixes made and re-checked, then PASS-WITH-NITS; the nit (a new free provider still goes to
+legal) taken.
+
 ## Not done
 - One bot for several families (today: one deployment per family; the single "family" object
   would become one object per family, with per-family codes).
