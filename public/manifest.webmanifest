@@ -1,0 +1,10 @@
+{
+  "name": "העוזר המשפחתי",
+  "short_name": "העוזר",
+  "lang": "he",
+  "dir": "rtl",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f6f4ef",
+  "theme_color": "#2f5d50"
+}

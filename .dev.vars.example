@@ -1,0 +1,7 @@
+# Copy to .dev.vars for `npm run dev`. Never commit real values.
+JOIN_CODE=replace-with-16-or-more-chars
+ADMIN_CODE=replace-with-a-different-16-chars
+GEMINI_API_KEY=replace-with-a-google-ai-studio-key
+# Optional, for Telegram:
+# TELEGRAM_BOT_TOKEN=123456:replace-me
+# TELEGRAM_WEBHOOK_SECRET=replace-with-16-or-more-chars

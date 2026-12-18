@@ -1,0 +1,23 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "family-bot",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  // One Durable Object holds all state (SQLite) and wakes itself with alarms.
+  "durable_objects": { "bindings": [{ "name": "BOT", "class_name": "FamilyBot" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["FamilyBot"] }],
+  // Safety net: if an alarm is ever missed, the minute tick still delivers.
+  "triggers": { "crons": ["* * * * *"] },
+  // The browser page. The Worker runs first only for its own routes.
+  "assets": { "directory": "./public", "run_worker_first": ["/api/*", "/telegram/*"] },
+  "observability": { "enabled": true },
+  "vars": {
+    "TIMEZONE": "Asia/Jerusalem",
+    // Tried in order; "~" marks a last resort whose answers carry a "please double-check" note.
+    "MODEL_CHAIN": "gemini:gemini-3.5-flash,gemini:gemini-3.8-flash,gemini:gemini-4-hydrogen,~gemini:gemini-3.1-flash-lite",
+    // For turning an uploaded PDF into a fact sheet: the most careful models first, speed does not matter.
+    "INGEST_CHAIN": "gemini:gemini-4-hydrogen,gemini:gemini-3.8-flash,gemini:gemini-3.5-flash"
+  }
+  // Secrets (never in this file): JOIN_CODE, ADMIN_CODE, GEMINI_API_KEY,
+  // and for Telegram: TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET. See README.
+}

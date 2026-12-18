@@ -1,0 +1,354 @@
+// The browser page: sign in with a code, ask questions, and (for the owner) manage documents.
+// Everything shown is set through textContent, so nothing from the server or a document is run as HTML.
+
+const app = document.getElementById("app");
+const state = { me: null, view: "chat", messages: [], waiting: false, admin: null, error: "" };
+
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (key === "class") node.className = value;
+    else if (key === "text") node.textContent = value;
+    else if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+    else if (value === true) node.setAttribute(key, "");
+    else if (value !== false && value != null) node.setAttribute(key, value);
+  }
+  node.append(...children.filter((c) => c != null));
+  return node;
+}
+
+async function api(path, options = {}) {
+  const res = await fetch(`/api${path}`, { credentials: "same-origin", ...options });
+  let body = null;
+  try {
+    body = await res.json();
+  } catch {
+    // an empty or non-JSON reply is handled by the status below
+  }
+  return { ok: res.ok, status: res.status, body: body ?? {} };
+}
+
+const postJson = (path, data, method = "POST") =>
+  api(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(data) });
+
+/** Text with web addresses turned into links, built from nodes. */
+function linked(text) {
+  const parts = [];
+  let last = 0;
+  for (const match of text.matchAll(/https?:\/\/[^\s<>"]+/g)) {
+    if (match.index > last) parts.push(text.slice(last, match.index));
+    parts.push(el("a", { href: match[0], target: "_blank", rel: "noopener noreferrer", text: match[0] }));
+    last = match.index + match[0].length;
+  }
+  if (last < text.length) parts.push(text.slice(last));
+  return parts;
+}
+
+// --- sign in -------------------------------------------------------------------
+
+/** The invite link carries the code after "#", which browsers never send to a server. */
+function codeFromLink() {
+  const match = /[#&]c=([A-Za-z0-9_-]{8,64})/.exec(location.hash);
+  if (match) history.replaceState(null, "", location.pathname);
+  return match ? match[1] : "";
+}
+
+function renderLogin(code) {
+  const name = el("input", { type: "text", autocomplete: "given-name", maxlength: "40", required: true });
+  const codeInput = el("input", { type: "password", autocomplete: "off", value: code, required: true });
+  const error = el("div", { class: "error", hidden: true });
+  const submit = el("button", { class: "primary", type: "submit", text: "כניסה" });
+  const form = el(
+    "form",
+    {
+      class: "center",
+      onsubmit: async (event) => {
+        event.preventDefault();
+        submit.disabled = true;
+        const res = await postJson("/login", { code: codeInput.value.trim(), name: name.value.trim() });
+        submit.disabled = false;
+        if (!res.ok) {
+          error.hidden = false;
+          error.textContent = res.body.error || "הכניסה נכשלה.";
+          return;
+        }
+        await start();
+      },
+    },
+    el("h1", { text: "העוזר המשפחתי" }),
+    el("p", { text: "עונה על שאלות מתוך המסמכים של המשפחה." }),
+    el("label", {}, "איך קוראים לך?", name),
+    code ? null : el("label", {}, "קוד כניסה", codeInput),
+    error,
+    submit,
+  );
+  app.replaceChildren(form);
+  name.focus();
+}
+
+// --- chat ----------------------------------------------------------------------
+
+function renderChat() {
+  const log = el("div", { class: "log" });
+  if (!state.messages.length) {
+    log.append(
+      el(
+        "div",
+        { class: "empty" },
+        el("b", { text: state.me.documents ? `שלום ${state.me.name}` : "עוד לא הועלה מסמך" }),
+        state.me.documents
+          ? "אפשר לשאול כל דבר שכתוב במסמכים של המשפחה. למשל: מתי אוספים היום?"
+          : state.me.role === "admin" ? "עוברים ל״ניהול״ ומעלים PDF או קובץ טקסט." : "בעל הבוט צריך להעלות מסמך קודם.",
+      ),
+    );
+  }
+  for (const m of state.messages) {
+    log.append(el("div", { class: `msg ${m.who}${m.failed ? " failed" : ""}${m.wait ? " wait" : ""}` }, ...(m.wait ? [m.text] : linked(m.text))));
+  }
+
+  const input = el("textarea", { rows: "1", maxlength: "2000", placeholder: "לשאול משהו…", "aria-label": "שאלה", disabled: state.waiting });
+  const send = el("button", { class: "primary", type: "submit", text: "שליחה", disabled: state.waiting });
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      form.requestSubmit();
+    }
+  });
+  const form = el("form", { class: "composer", onsubmit: (event) => { event.preventDefault(); ask(input.value); } }, input, send);
+  app.replaceChildren(header(), log, form);
+  log.scrollTop = log.scrollHeight;
+  if (!state.waiting) input.focus();
+}
+
+async function ask(text) {
+  const question = text.trim();
+  if (!question || state.waiting) return;
+  state.messages.push({ who: "me", text: question });
+  const pending = { who: "bot", text: "חושב…", wait: true };
+  state.messages.push(pending);
+  state.waiting = true;
+  renderChat();
+
+  // Answers take from a few seconds to a minute: show that it is still working.
+  const started = Date.now();
+  const timer = setInterval(() => {
+    pending.text = `חושב… ${Math.round((Date.now() - started) / 1000)} שניות`;
+    if (state.view === "chat") renderChat();
+  }, 5000);
+
+  let res;
+  try {
+    res = await postJson("/ask", { question });
+  } catch {
+    res = { ok: false, status: 0, body: {} };
+  }
+  clearInterval(timer);
+  state.waiting = false;
+  state.messages.pop();
+  if (res.status === 401) return start();
+  const body = res.body;
+  state.messages.push({ who: "bot", text: body.text || body.error || "אין חיבור. נסו שוב.", failed: !res.ok || body.ok === false });
+  if (state.view === "chat") renderChat();
+}
+
+// --- shared header -------------------------------------------------------------
+
+function header() {
+  const tab = (view, label) =>
+    el("button", { type: "button", "aria-pressed": String(state.view === view), text: label, onclick: () => show(view) });
+  return el(
+    "header",
+    { class: "bar" },
+    el("h1", { text: "העוזר המשפחתי" }),
+    state.me.role === "admin" ? el("div", { class: "tabs" }, tab("chat", "שאלות"), tab("admin", "ניהול")) : el("span", { class: "who", text: state.me.name }),
+    el("button", {
+      class: "quiet", type: "button", text: "יציאה",
+      onclick: async () => { await postJson("/logout", {}); state.messages = []; state.me = null; renderLogin(""); },
+    }),
+  );
+}
+
+function show(view) {
+  state.view = view;
+  clearTimeout(pollTimer);
+  if (view === "admin") loadAdmin();
+  else renderChat();
+}
+
+// --- the owner's screen ----------------------------------------------------------
+
+let pollTimer = 0;
+const drafts = new Map();
+
+async function loadAdmin() {
+  const res = await api("/admin/state");
+  if (res.status === 401 || res.status === 403) return start();
+  state.admin = res.body;
+  if (state.view !== "admin") return;
+  renderAdmin();
+  // While a document is being processed, keep looking until it is ready.
+  if (state.admin.documents.some((d) => d.status === "processing")) pollTimer = setTimeout(loadAdmin, 6000);
+}
+
+const STATUS = { processing: "בעיבוד…", ready: "מוכן", failed: "נכשל" };
+
+function documentCard(doc) {
+  const title = el("input", { type: "text", value: doc.title, maxlength: "80", "aria-label": "שם המסמך", class: "grow" });
+  const card = el(
+    "div",
+    { class: "card" },
+    el("div", { class: "row" }, title, el("span", { class: `chip ${doc.status}`, text: STATUS[doc.status] })),
+    // The file name is isolated so a Latin extension does not scramble the Hebrew line around it.
+    el("div", { class: "meta" }, el("bdi", { text: doc.sourceName }), doc.chars ? ` · ${doc.chars.toLocaleString("he")} תווים` : ""),
+  );
+  if (doc.status === "processing") {
+    card.append(el("div", { class: "meta", text: doc.error || "הופך את הקובץ לדף עובדות. זה לוקח עד כמה דקות; אפשר להשאיר את העמוד פתוח." }));
+  }
+  if (doc.status === "failed") card.append(el("div", { class: "error", text: doc.error || "העיבוד נכשל." }));
+
+  if (doc.status === "ready") {
+    if (!doc.engine) card.append(el("div", { class: "meta", text: "קובץ טקסט: נטען כמו שנכתב, בלי שכתוב." }));
+    else if (doc.review === "") card.append(el("div", { class: "review clean", text: "✓ נבדק מול המקור, לא נמצאו הבדלים." }));
+    else if (doc.review === null) card.append(el("div", { class: "review", text: "הדף לא נבדק מול המקור (המודלים לא היו זמינים). כדאי לעבור עליו." }));
+    else card.append(el("div", { class: "review", text: `הערות מהבדיקה מול המקור. כדאי לתקן בדף למטה:\n${doc.review}` }));
+
+    const sheet = el("textarea", { class: "sheet", "aria-label": "דף העובדות" });
+    sheet.value = drafts.get(doc.id) ?? doc.sheet;
+    sheet.addEventListener("input", () => drafts.set(doc.id, sheet.value));
+    const active = el("input", { type: "checkbox", checked: doc.active });
+    card.append(
+      el("div", { class: "meta", text: "זה מה שהבוט קורא. אפשר לתקן כאן ישירות." }),
+      sheet,
+      el(
+        "div",
+        { class: "row" },
+        el("label", { class: "check" }, active, "הבוט משתמש במסמך"),
+        el("span", { class: "grow" }),
+        el("button", {
+          class: "primary", type: "button", text: "שמירה",
+          onclick: async (event) => {
+            event.target.disabled = true;
+            const res = await postJson(`/admin/documents/${doc.id}`, { title: title.value, sheet: sheet.value, active: active.checked }, "PUT");
+            if (res.ok) drafts.delete(doc.id);
+            else alert("השמירה נכשלה. הדף ריק, ארוך מדי, או שכל המסמכים הפעילים יחד ארוכים מדי.");
+            loadAdmin();
+          },
+        }),
+      ),
+    );
+  }
+  card.append(
+    el("div", { class: "row" }, el("span", { class: "grow" }), el("button", {
+      class: "danger", type: "button", text: "מחיקה",
+      onclick: async () => {
+        if (!confirm(`למחוק את "${doc.title}"?`)) return;
+        await api(`/admin/documents/${doc.id}`, { method: "DELETE" });
+        drafts.delete(doc.id);
+        loadAdmin();
+      },
+    })),
+  );
+  return card;
+}
+
+function renderAdmin() {
+  const a = state.admin;
+  const file = el("input", { type: "file", accept: ".pdf,.txt,.md,application/pdf,text/plain,text/markdown", hidden: true });
+  const uploadError = el("div", { class: "error", hidden: true });
+  const upload = el("button", { class: "primary", type: "button", text: "העלאת מסמך", onclick: () => file.click() });
+  file.addEventListener("change", async () => {
+    const chosen = file.files[0];
+    if (!chosen) return;
+    uploadError.hidden = true;
+    if (chosen.size > a.limits.uploadBytes) {
+      uploadError.hidden = false;
+      uploadError.textContent = "הקובץ גדול מדי (עד 10MB).";
+      return;
+    }
+    upload.disabled = true;
+    upload.textContent = "מעלה…";
+    const res = await api("/admin/documents", {
+      method: "POST",
+      headers: { "content-type": chosen.type || "application/octet-stream", "x-file-name": encodeURIComponent(chosen.name) },
+      body: chosen,
+    });
+    if (!res.ok) {
+      uploadError.hidden = false;
+      uploadError.textContent = res.body.error || "ההעלאה נכשלה.";
+    }
+    loadAdmin();
+  });
+
+  const documents = el(
+    "section",
+    {},
+    el("h2", { text: "מסמכים" }),
+    el("p", { class: "hint", text: "קובץ PDF הופך לדף עובדות ונבדק מול המקור. קובץ טקסט נטען כמו שהוא. הבוט עונה רק לפי מסמכים מוכנים ומסומנים." }),
+    el("div", { class: "row" }, upload, file),
+    uploadError,
+    ...(a.documents.length ? a.documents.map(documentCard) : [el("p", { class: "hint", text: "עוד אין מסמכים." })]),
+  );
+
+  const revoke = (kind, id, label) =>
+    el("button", {
+      class: "danger", type: "button", text: "ניתוק",
+      onclick: async () => {
+        if (!confirm(`לנתק את ${label}?`)) return;
+        await postJson("/admin/revoke", { kind, id });
+        loadAdmin();
+      },
+    });
+  const people = el(
+    "section",
+    {},
+    el("h2", { text: "מי מחובר" }),
+    el(
+      "ul",
+      { class: "plain" },
+      ...a.sessions.map((s) =>
+        el("li", {}, el("span", { text: `דפדפן: ${s.name}${s.role === "admin" ? " (ניהול)" : ""}` }), s.self ? el("span", { class: "meta", text: "הדפדפן הזה" }) : revoke("session", s.id, s.name)),
+      ),
+      ...a.chats.map((c) =>
+        el(
+          "li",
+          {},
+          el("span", { text: `טלגרם: ${c.kind === "private" ? "צ'אט פרטי" : `קבוצה ${c.title ?? ""}`}${c.owner ? " (בעלים)" : ""}` }),
+          c.owner ? null : revoke("chat", c.id, "הצ'אט"),
+        ),
+      ),
+    ),
+  );
+
+  const engines = el(
+    "section",
+    {},
+    el("h2", { text: "מודלים" }),
+    el("p", { class: "hint", text: a.engines.answer.length ? "לפי סדר הניסיון:" : "לא הוגדר מפתח למודל, ולכן הבוט לא יכול לענות." }),
+    el("div", { class: "meta ltr", text: a.engines.answer.join("  →  ") }),
+    el("p", { class: "hint", text: a.telegram ? "טלגרם מחובר." : "טלגרם לא מחובר: העמוד עובד, תזכורות לא." }),
+  );
+
+  const events = el(
+    "section",
+    {},
+    el("h2", { text: "מה קרה לאחרונה" }),
+    a.events.length
+      ? el("ul", { class: "plain events" }, ...a.events.map((e) =>
+          el("li", {}, el("span", { text: e.text }), el("time", { class: "meta", text: new Date(e.at).toLocaleString("he-IL", { dateStyle: "short", timeStyle: "short" }) }))))
+      : el("p", { class: "hint", text: "אין אירועים." }),
+  );
+
+  app.replaceChildren(header(), el("div", { class: "admin" }, documents, people, events, engines));
+}
+
+// --- start ---------------------------------------------------------------------
+
+async function start() {
+  const code = codeFromLink();
+  const res = await api("/me");
+  if (!res.ok) return renderLogin(code);
+  state.me = res.body;
+  show(state.view === "admin" && state.me.role === "admin" ? "admin" : "chat");
+}
+
+start();
