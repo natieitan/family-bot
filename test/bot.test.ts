@@ -423,6 +423,18 @@ describe("misconfigured codes", () => {
     }
   });
 
+  it("accepts punctuation in a code, and refuses spaces and non-ASCII characters", async () => {
+    await withCodes("fam!ly#2026", "0wner$%^&*()", async () => {
+      expect((await bot().webLogin("fam!ly#2026", "x", "addr-p1"))?.role).toBe("member");
+      expect((await bot().webLogin("0wner$%^&*()", "x", "addr-p2"))?.role).toBe("admin");
+    });
+    for (const bad of ["with space1", "קודבעברית12"]) {
+      await withCodes(bad, ADMIN, async () => {
+        expect(await bot().webLogin(bad, "x", `addr-${bad.length}`)).toBeNull();
+      });
+    }
+  });
+
   it("accepts codes of eight characters, the shortest allowed", async () => {
     await withCodes("eight888", "owner999", async () => {
       expect((await bot().webLogin("eight888", "x", "addr-8"))?.role).toBe("member");

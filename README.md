@@ -64,7 +64,9 @@ One-time setup, all in the Cloudflare dashboard:
    | `ADMIN_CODE` | random letters and digits, different from `JOIN_CODE`: the owner's code |
 
    (`openssl rand -hex 16` prints a suitable one.) The bot refuses every sign-in until both exist,
-   each is 8-64 characters of letters, digits, `-` or `_`, and the two differ. Use random
+   each is 8-64 characters with no spaces (letters, digits, punctuation), and the two differ.
+   Only letters, digits, `-` and `_` work inside the invite links below; a code with other
+   characters has to be typed on the page. Use random
    characters, not a word or a date: the code is the only thing between the page and the documents.
 3. **Owner first**: open `https://<address>/#c=<ADMIN_CODE>`, enter your name, go to "ניהול" and add a document.
    Keep `ADMIN_CODE` to yourself and never use it in a group link: whoever holds it can change what the bot tells the family.
