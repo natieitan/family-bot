@@ -25,7 +25,12 @@ const MIRRORED = { "(": ")", ")": "(", "[": "]", "]": "[", "{": "}", "}": "{", "
 // painted left to right and must stay in that order.
 const NUMBER = /[#$%₪°€£]*\d+(?:[.,:/+\-]\d+)*[#$%₪°€£]*/y;
 
+// Family documents are a few pages; these only stop a file that would tie up the page.
+const MAX_PAGES = 200;
+const MAX_MS = 60000;
+
 const WARN = {
+  tooLong: (max) => `הקובץ ארוך מאוד: נקראו רק ${max} העמודים הראשונים`,
   noText: (n) => `בעמוד ${n} אין טקסט, כנראה סריקה: צריך להקליד אותו`,
   undecoded: (n) => `בעמוד ${n} יש תווים שלא פוענחו: כדאי להשוות את העמוד למקור`,
   rotated: (n) => `בעמוד ${n} יש טקסט מסובב, והוא עלול להופיע במקום הלא נכון`,
@@ -43,12 +48,20 @@ export async function pdfToText(data) {
   const pdfjs = await import(PDFJS);
   pdfjs.GlobalWorkerOptions.workerSrc = new URL(PDFJS_WORKER, import.meta.url).href;
   // Text only: no font faces, no image decoders (WebAssembly), nothing fetched besides the worker.
-  const task = pdfjs.getDocument({ data: new Uint8Array(data), useWasm: false, disableFontFace: true, useSystemFonts: false, useWorkerFetch: false, isOffscreenCanvasSupported: false, verbosity: 0 });
+  const task = pdfjs.getDocument({ data: new Uint8Array(data), useWasm: false, disableFontFace: true, useSystemFonts: false, useWorkerFetch: false, isOffscreenCanvasSupported: false, isEvalSupported: false, verbosity: 0 });
+  // A damaged or hostile file must not hang the owner's page: the job is stopped after a while.
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    task.destroy();
+  }, MAX_MS);
   try {
     const doc = await task.promise;
     const warnings = new Set();
     const pages = [];
-    for (let n = 1; n <= doc.numPages; n++) {
+    const count = Math.min(doc.numPages, MAX_PAGES);
+    if (doc.numPages > MAX_PAGES) warnings.add(WARN.tooLong(MAX_PAGES));
+    for (let n = 1; n <= count; n++) {
       const page = await doc.getPage(n);
       const content = await page.getTextContent();
       pages.push(readLines(readItems(content.items, n, warnings), n, warnings));
@@ -64,7 +77,10 @@ export async function pdfToText(data) {
     });
     const text = parts.length === 1 ? parts[0] : parts.map((t, i) => `=== עמוד ${i + 1} ===\n${t}`).join("\n\n");
     return { text: text.replace(INVISIBLE, "").trim(), pages: doc.numPages, warnings: [...warnings] };
+  } catch (err) {
+    throw timedOut ? new Error("timeout") : err;
   } finally {
+    clearTimeout(timer);
     await task.destroy();
   }
 }

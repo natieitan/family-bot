@@ -303,6 +303,10 @@ a table from another program may come out with cells joined or split, usually wi
 Pictures, maps, colours and tick boxes are not read. A scanned PDF gives no text. The owner
 reads tables against the original before saving, and the page says so.
 `node scripts/pdf-check.mjs` checks the module in a browser on a PDF it generates itself.
+Review record: ciso, PASS-WITH-NITS. It fetched the package from the registry and confirmed
+the vendored files match their published hashes, that nothing is fetched from another host,
+and that the worker runs under the existing policy. Nits taken before the push: reading stops
+after 60 seconds or 200 pages, and the library is told not to try `eval`.
 
 ## Not done
 - One bot for several families (today: one deployment per family; the single "family" object

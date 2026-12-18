@@ -228,10 +228,10 @@ export class GeminiEngine implements Engine {
 
 // --- Cloudflare Workers AI (runs in the bot's own account; no key, no payment method) ----
 
-/** The part of the platform's AI binding this engine uses. */
 /** How many fail-then-succeed-without pairs it takes to stop sending the routing option. */
 const AFFINITY_STRIKES = 3;
 
+/** The part of the platform's AI binding this engine uses. */
 export interface WorkersAiBinding {
   run(model: string, input: Record<string, unknown>, options?: { extraHeaders?: Record<string, string> }): Promise<unknown>;
 }
