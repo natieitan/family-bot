@@ -178,6 +178,19 @@ export class FamilyBot extends DurableObject<Env> {
     return null;
   }
 
+  /**
+   * The two access codes, or nothing at all when they are not safe to use: a missing, short or
+   * oddly-formed code, or the same value for both (which would make every family member the owner).
+   * The dashboard accepts anything, so this is the only place the rules are enforced.
+   */
+  private codes(): { join: string; admin: string } | null {
+    const ok = (c: string | undefined): c is string => !!c && /^[A-Za-z0-9_-]{16,64}$/.test(c);
+    const { JOIN_CODE: join, ADMIN_CODE: admin } = this.env;
+    if (ok(join) && ok(admin) && join !== admin) return { join, admin };
+    if (join || admin) log("codes_misconfigured", { join: ok(join), admin: ok(admin), same: !!join && join === admin });
+    return null;
+  }
+
   private get tz(): string {
     return this.env.TIMEZONE || "Asia/Jerusalem";
   }
@@ -464,12 +477,13 @@ export class FamilyBot extends DurableObject<Env> {
     const now = Date.now();
     const isPrivate = msg.chat.type === "private";
     // The owner's code works only in a private chat, and makes that chat the owner whenever it is used.
-    const asOwner = isPrivate && !!this.env.ADMIN_CODE && !!code && (await secretsEqual(code, this.env.ADMIN_CODE));
+    const codes = this.codes();
+    const asOwner = isPrivate && !!codes && !!code && (await secretsEqual(code, codes.admin));
     if (authorized && !asOwner) return void (await reply(TEXT.alreadyJoined));
     // A chat the owner revoked stays out, even with the code. Wrong guesses get no reply.
     if (!asOwner && this.store.isBanned(chatId)) return;
     if (!this.store.mayTryJoin(chatId, now, LIMITS.joinAttemptsPerChatHour)) return;
-    if (!asOwner && (!this.env.JOIN_CODE || !code || !(await secretsEqual(code, this.env.JOIN_CODE)))) {
+    if (!asOwner && (!codes || !code || !(await secretsEqual(code, codes.join)))) {
       this.store.recordJoinFailure(chatId, now);
       log("join_rejected", { chat: chatId });
       if (this.store.joinAttemptsSince(now - DAY) >= LIMITS.joinAttemptsAlert) {
@@ -641,8 +655,9 @@ export class FamilyBot extends DurableObject<Env> {
     // Failed tries are limited per client address, hashed down to a number.
     const key = -1 * (parseInt((await sha256Hex(`web:${clientKey}`)).slice(0, 12), 16) + 1);
     if (!this.store.mayTryJoin(key, now, LIMITS.joinAttemptsPerChatHour)) return null;
-    const isAdmin = !!this.env.ADMIN_CODE && !!code && (await secretsEqual(code, this.env.ADMIN_CODE));
-    const isMember = !!this.env.JOIN_CODE && !!code && (await secretsEqual(code, this.env.JOIN_CODE));
+    const codes = this.codes();
+    const isAdmin = !!codes && !!code && (await secretsEqual(code, codes.admin));
+    const isMember = !!codes && !!code && (await secretsEqual(code, codes.join));
     if (!isAdmin && !isMember) {
       this.store.recordJoinFailure(key, now);
       log("web_login_rejected");
@@ -669,8 +684,10 @@ export class FamilyBot extends DurableObject<Env> {
     if (!token) return undefined;
     const s = this.store.webSession(await sha256Hex(token), Date.now());
     if (!s) return undefined;
-    const current = s.role === "admin" ? this.env.ADMIN_CODE : this.env.JOIN_CODE;
-    return current && s.code_hash === (await sha256Hex(`code:${current}`)) ? s : undefined;
+    const codes = this.codes();
+    if (!codes) return undefined;
+    const current = s.role === "admin" ? codes.admin : codes.join;
+    return s.code_hash === (await sha256Hex(`code:${current}`)) ? s : undefined;
   }
 
   async webState(token: string): Promise<{ name: string; role: string; documents: number } | null> {

@@ -397,6 +397,41 @@ describe("answering in telegram", () => {
   });
 });
 
+describe("misconfigured codes", () => {
+  // The dashboard accepts any value, so the bot itself refuses to run on unsafe codes.
+  const withCodes = (join: string, admin: string, run: () => Promise<void>) =>
+    runInDurableObject(bot(), async (instance: FamilyBot) => {
+      const env = (instance as any).env;
+      const saved = { join: env.JOIN_CODE, admin: env.ADMIN_CODE };
+      env.JOIN_CODE = join;
+      env.ADMIN_CODE = admin;
+      try {
+        await run();
+      } finally {
+        env.JOIN_CODE = saved.join;
+        env.ADMIN_CODE = saved.admin;
+      }
+    });
+
+  it("lets nobody in when both codes are the same, when one is too short, or when one is missing", async () => {
+    const same = "same-code-for-both-0001";
+    for (const [join, admin, tryCode] of [[same, same, same], ["short", ADMIN, "short"], ["", ADMIN, ADMIN], [JOIN, "", JOIN]] as const) {
+      await withCodes(join, admin, async () => {
+        const stub = bot();
+        expect(await stub.webLogin(tryCode, "x", `addr-${join}-${admin}`)).toBeNull();
+      });
+    }
+  });
+
+  it("drops existing sessions while the codes are unsafe", async () => {
+    const cookie = await signIn(JOIN);
+    await withCodes(ADMIN, ADMIN, async () => {
+      expect(await bot().webState(cookie.split("=")[1]!)).toBeNull();
+    });
+    expect((await web("/me", { cookie })).status).toBe(200);
+  });
+});
+
 describe("telegram groups", () => {
   const group = (id: number) => ({ chat: { id, type: "supergroup", title: "משפחה" } });
 

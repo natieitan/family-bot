@@ -51,8 +51,11 @@ for a payment method.
 
 One-time setup, all in the Cloudflare dashboard:
 
-1. Workers & Pages → Create → import this repository. Leave the build command empty and the
-   deploy command `npx wrangler deploy`; turn preview builds off.
+1. Workers & Pages → Create → import this repository. Deploy command `npx wrangler deploy`;
+   turn preview builds off. With an empty build command every push to `main` goes live whether or
+   not the tests pass (GitHub Actions reports afterwards). To make a failing build block the
+   deploy, set the build command to `npm run typecheck && npm test` (Settings → Build); this has
+   not been tried in Cloudflare's build environment yet.
 2. In the project: Settings → Variables and Secrets → add two **secrets**:
 
    | Secret | Value |
@@ -60,7 +63,8 @@ One-time setup, all in the Cloudflare dashboard:
    | `JOIN_CODE` | 16-64 random letters and digits: the family's code |
    | `ADMIN_CODE` | 16-64 random letters and digits, different from `JOIN_CODE`: the owner's code |
 
-   (`openssl rand -hex 16` prints a suitable one.) Until both exist, nobody can sign in.
+   (`openssl rand -hex 16` prints a suitable one.) The bot refuses every sign-in until both exist,
+   each is 16-64 characters of letters, digits, `-` or `_`, and the two differ.
 3. **Owner first**: open `https://<address>/#c=<ADMIN_CODE>`, enter your name, go to "ניהול" and add a document.
    Keep `ADMIN_CODE` to yourself and never use it in a group link: whoever holds it can change what the bot tells the family.
 4. **Family**: send them `https://<address>/#c=<JOIN_CODE>`. On a phone, "Add to Home Screen" makes it an icon.

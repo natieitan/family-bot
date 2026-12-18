@@ -353,7 +353,9 @@ export function parseChain(spec: string, keys: EngineKeys): Engine[] {
     const sep = entry.indexOf(":");
     const provider = entry.slice(0, sep);
     const model = entry.slice(sep + 1);
-    if (sep < 1 || !/^[@A-Za-z0-9._\/-]+$/.test(model)) {
+    // Each provider has its own shape of model name; a Gemini name becomes part of a URL, so it gets no slashes.
+    const shape = provider === "workers-ai" ? /^@cf\/[A-Za-z0-9._\/-]+$/ : /^[A-Za-z0-9._-]+$/;
+    if (sep < 1 || !shape.test(model) || model.includes("..")) {
       log("chain_entry_invalid", { entry });
       continue;
     }

@@ -88,4 +88,9 @@ describe("parseChain", () => {
     expect(parseChain(spec, { GEMINI_API_KEY: "k" }).map((e) => e.id)).toEqual(["gemini:gemini-3.5-flash"]);
     expect(parseChain(spec, {})).toEqual([]);
   });
+
+  it("rejects model names that do not fit their provider, so a name cannot steer a request elsewhere", () => {
+    const keys = { AI: binding({}), GEMINI_API_KEY: "k" };
+    expect(parseChain("gemini:../../v1/other, gemini:@cf/x/y, workers-ai:gemma, workers-ai:@cf/a/../b", keys)).toEqual([]);
+  });
 });

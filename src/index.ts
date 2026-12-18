@@ -11,6 +11,8 @@ export { FamilyBot } from "./bot";
 
 const MAX_WEBHOOK_BYTES = 256 * 1024;
 const MAX_JSON_BYTES = 256 * 1024;
+/** A whole document as JSON: Hebrew takes two bytes a character, so the byte limit is well above the character limit. */
+const MAX_TEXT_JSON_BYTES = 1024 * 1024;
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 /** Telegram re-sends an update it considers unanswered, so reply before its patience runs out. */
 const RESPOND_WITHIN_MS = 25_000;
@@ -40,10 +42,10 @@ function sessionCookie(token: string, maxAge: number): string {
   return `${COOKIE}=${token}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Strict`;
 }
 
-async function readJson(request: Request): Promise<Record<string, unknown> | null> {
-  if (Number(request.headers.get("content-length") ?? 0) > MAX_JSON_BYTES) return null;
+async function readJson(request: Request, limit = MAX_JSON_BYTES): Promise<Record<string, unknown> | null> {
+  if (Number(request.headers.get("content-length") ?? 0) > limit) return null;
   const raw = await request.text();
-  if (raw.length > MAX_JSON_BYTES) return null;
+  if (raw.length > limit) return null;
   try {
     const value = JSON.parse(raw) as unknown;
     return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
@@ -131,14 +133,16 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
     return json(result, result.ok ? 200 : 400);
   }
   if (path === "/admin/texts" && method === "POST") {
-    const body = await readJson(request);
+    if (!(await stub.adminState(token))) return json({ error: "forbidden" }, 403);
+    const body = await readJson(request, MAX_TEXT_JSON_BYTES);
     if (!body || typeof body.text !== "string") return json({ error: "bad request" }, 400);
     const result = await stub.adminAddText(token, typeof body.title === "string" ? body.title : "", body.text);
     return json(result, result.ok ? 200 : result.error === "forbidden" ? 403 : 400);
   }
   const doc = /^\/admin\/documents\/(\d+)$/.exec(path);
   if (doc && method === "PUT") {
-    const body = await readJson(request);
+    if (!(await stub.adminState(token))) return json({ error: "forbidden" }, 403);
+    const body = await readJson(request, MAX_TEXT_JSON_BYTES);
     if (!body) return json({ error: "bad request" }, 400);
     const ok = await stub.adminSaveDocument(token, Number(doc[1]), {
       title: typeof body.title === "string" ? body.title : undefined,
