@@ -105,7 +105,8 @@ const TEXT = {
   ownerOnly: "הפקודה הזו שמורה לבעל הבוט.",
   noDocs: "עוד לא הועלה מסמך.",
   docReceived: "קיבלתי את הקובץ. אני הופך אותו לדף עובדות; זה לוקח עד כמה דקות ואודיע כשיהיה מוכן.",
-  docUnsupported: "אני יודע לקרוא קובצי PDF וקובצי טקסט (txt, md). מ‑Word אפשר לייצא ל‑PDF.",
+  docUnsupported: "אני יודע לקרוא קובצי טקסט (txt, md) וטקסט שמדביקים בעמוד הניהול.",
+  docNoPdf: "כרגע אני לא קורא PDF: המודלים שאני עובד איתם לא קוראים PDF בעברית בצורה אמינה. אפשר להעתיק את הטקסט מהקובץ ולהדביק אותו בעמוד הניהול, או להעלות קובץ טקסט.",
   docTooBig: "הקובץ גדול מדי (עד 10MB).",
   docTooMany: "יש כבר יותר מדי מסמכים. מוחקים אחד בעמוד הניהול ואז מעלים.",
   stillWorking: "אני עוד עובד על השאלות הקודמות שלך. רגע ואענה.",
@@ -160,6 +161,21 @@ export class FamilyBot extends DurableObject<Env> {
 
   private engines(spec: string): Engine[] {
     return parseChain(spec, { GEMINI_API_KEY: this.env.GEMINI_API_KEY, AI: this.env.AI as unknown as WorkersAiBinding | undefined });
+  }
+
+  /**
+   * Engines that can read a PDF itself. Pulling the text out first was tried and dropped:
+   * for Hebrew it scrambled the order of words and numbers, and the sheet built from it was wrong.
+   */
+  private pdfEngines(): Engine[] {
+    return this.engines(this.env.INGEST_CHAIN).filter((e) => e.readsFiles);
+  }
+
+  /** Why this file cannot be taken, or null when it can. */
+  private unsupported(mime: string, name: string): string | null {
+    if (!isSupported(mime, name)) return TEXT.docUnsupported;
+    if (!isPlainText(mime, name) && !this.pdfEngines().length) return TEXT.docNoPdf;
+    return null;
   }
 
   private get tz(): string {
@@ -512,7 +528,8 @@ export class FamilyBot extends DurableObject<Env> {
     const file = msg.document!;
     const name = file.file_name ?? "document";
     const mime = file.mime_type ?? "";
-    if (!isSupported(mime, name)) return TEXT.docUnsupported;
+    const refusal = this.unsupported(mime, name);
+    if (refusal) return refusal;
     if ((file.file_size ?? 0) > LIMITS.uploadBytes) return TEXT.docTooBig;
     if (this.store.documents().length >= LIMITS.documents) return TEXT.docTooMany;
     const now = Date.now();
@@ -547,14 +564,6 @@ export class FamilyBot extends DurableObject<Env> {
     if (isPlainText(doc.source_mime, doc.source_name)) {
       return { source: { name: doc.source_name, mime: doc.source_mime, text: new TextDecoder().decode(bytes) }, asIs: true };
     }
-    if (this.env.AI) {
-      // Cloudflare's models read text only, so the PDF's text is pulled out first, in the same account.
-      const converted = await this.env.AI.toMarkdown([{ name: doc.source_name, blob: new Blob([bytes], { type: "application/pdf" }) }]);
-      const first = (Array.isArray(converted) ? converted[0] : converted) as { data?: string } | undefined;
-      const raw = String(first?.data ?? "");
-      const contents = raw.indexOf("## Contents");
-      return { source: { name: doc.source_name, mime: "application/pdf", text: (contents >= 0 ? raw.slice(contents) : raw).trim() }, asIs: false };
-    }
     return { source: { name: doc.source_name, mime: "application/pdf", base64: toBase64(parts) }, asIs: false };
   }
 
@@ -585,8 +594,8 @@ export class FamilyBot extends DurableObject<Env> {
       return;
     }
 
-    if (source.text !== undefined && !source.text.trim()) return fail("no_text", "לא הצלחתי לחלץ טקסט מהקובץ. אם זה PDF סרוק, אפשר להדביק את הטקסט ישירות בעמוד הניהול.");
-    const engines = this.engines(this.env.INGEST_CHAIN);
+    const engines = this.pdfEngines();
+    if (!engines.length) return fail("no_pdf_engine", TEXT.docNoPdf);
     let sheet: string;
     let engine: Engine;
     try {
@@ -700,7 +709,7 @@ export class FamilyBot extends DurableObject<Env> {
       sessions: this.store.webSessions().map((s) => ({ id: s.id, name: s.name, role: s.role, lastSeen: s.last_seen, self: s.id === me.id })),
       events: this.store.recentEvents(15),
       chars: { active: this.store.activeChars(), limit: LIMITS.activeChars },
-      engines: { answer: this.engines(this.env.MODEL_CHAIN).map((e) => e.id), ingest: this.engines(this.env.INGEST_CHAIN).map((e) => e.id) },
+      engines: { answer: this.engines(this.env.MODEL_CHAIN).map((e) => e.id), pdf: this.pdfEngines().length > 0 },
       telegram: this.tg !== null,
       limits: { uploadBytes: LIMITS.uploadBytes },
     };
@@ -709,7 +718,8 @@ export class FamilyBot extends DurableObject<Env> {
   async adminUpload(token: string, name: string, mime: string, data: ArrayBuffer): Promise<{ ok: boolean; error?: string }> {
     if (!(await this.admin(token))) return { ok: false, error: "forbidden" };
     const fileName = name.replace(/[\u0000-\u001f]/g, "").slice(0, 120) || "document";
-    if (!isSupported(mime, fileName)) return { ok: false, error: TEXT.docUnsupported };
+    const refusal = this.unsupported(mime, fileName);
+    if (refusal) return { ok: false, error: refusal };
     if (data.byteLength === 0) return { ok: false, error: "הקובץ ריק." };
     if (data.byteLength > LIMITS.uploadBytes) return { ok: false, error: TEXT.docTooBig };
     if (this.store.documents().length >= LIMITS.documents) return { ok: false, error: TEXT.docTooMany };

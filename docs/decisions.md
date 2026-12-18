@@ -119,11 +119,16 @@ Workers Builds watches `main` and deploys it; secrets live in the Cloudflare pro
 replaced the GitHub Actions deploy job, which needed a broad API token and a GitHub environment.
 GitHub Actions still runs the tests. Preview builds are off, so unreviewed branches are not served.
 
-## D14 — Three ways to add a document, in order of reliability
-Typed or pasted text and text files are used exactly as written. A PDF has its text extracted
-by Cloudflare (`AI.toMarkdown`) and is then rewritten into a fact sheet and checked (D10). On a
-Hebrew test PDF the extraction put numbers and words out of order within lines, so a PDF's sheet
-must be read by the owner before it is trusted; the page says so.
+## D14 — Documents are text; PDF is off by default
+Typed or pasted text and text files are used exactly as written. PDF needs a model that reads
+the file itself. Cloudflare's models read text only, and pulling the text out of a Hebrew PDF
+first (`AI.toMarkdown`) was tested on 2026-12-18 and rejected: words and numbers came out of
+order within lines, and the fact sheet built from it was wrong in ways that matter (an inhaler
+rule of "2 presses, not more than every 4 hours" became "4 presses, every 2 hours").
+Gemini reads PDFs directly and did it correctly in the same test, so PDF upload switches on
+when a `GEMINI_API_KEY` secret is set; that sends the PDF to Google's free tier (D8), which is
+the owner's call per document. Without the key the page and the bot say that PDF is not
+supported and to paste the text instead.
 
 ## Not done
 - One bot for several families (today: one deployment per family; the single "family" object
@@ -136,4 +141,5 @@ must be read by the owner before it is trusted; the page says so.
 1. **The two codes.** `JOIN_CODE` and `ADMIN_CODE` in the Cloudflare project (README, Deploy).
    Until they exist the page is locked.
 2. **Telegram**, when reminders are wanted: a BotFather token (README).
-3. **Real documents.** Start with text; treat a PDF's sheet as a draft to read through.
+3. **PDF.** Off by default (D14). To allow it for non-personal documents, add a Google AI Studio
+   key as the `GEMINI_API_KEY` secret.

@@ -253,9 +253,9 @@ function documentCard(doc) {
 
 function renderAdmin() {
   const a = state.admin;
-  const file = el("input", { type: "file", accept: ".pdf,.txt,.md,application/pdf,text/plain,text/markdown", hidden: true });
+  const file = el("input", { type: "file", accept: a.engines.pdf ? ".pdf,.txt,.md,application/pdf,text/plain,text/markdown" : ".txt,.md,text/plain,text/markdown", hidden: true });
   const uploadError = el("div", { class: "error", hidden: true });
-  const upload = el("button", { class: "primary", type: "button", text: "העלאת מסמך", onclick: () => file.click() });
+  const upload = el("button", { class: "primary", type: "button", text: a.engines.pdf ? "העלאת מסמך" : "העלאת קובץ טקסט", onclick: () => file.click() });
   file.addEventListener("change", async () => {
     const chosen = file.files[0];
     if (!chosen) return;
@@ -307,7 +307,9 @@ function renderAdmin() {
     "section",
     {},
     el("h2", { text: "מסמכים" }),
-    el("p", { class: "hint", text: "הכי אמין: לכתוב או להדביק טקסט, או להעלות קובץ טקסט; הם נטענים כמו שהם. קובץ PDF הופך לדף עובדות ונבדק מול המקור, וכדאי לעבור עליו. הבוט עונה רק לפי מסמכים מוכנים ומסומנים." }),
+    el("p", { class: "hint", text: a.engines.pdf
+      ? "הכי אמין: לכתוב או להדביק טקסט, או להעלות קובץ טקסט; הם נטענים כמו שהם. קובץ PDF הופך לדף עובדות ונבדק מול המקור, וכדאי לעבור עליו. הבוט עונה רק לפי מסמכים מוכנים ומסומנים."
+      : "כותבים או מדביקים טקסט, או מעלים קובץ טקסט; הם נטענים כמו שהם. PDF לא נתמך כרגע: מעתיקים ממנו את הטקסט ומדביקים כאן. הבוט עונה רק לפי מסמכים מוכנים ומסומנים." }),
     el("div", { class: "row" }, upload, pasteButton, file),
     uploadError,
     paste,

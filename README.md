@@ -24,10 +24,10 @@ Telegram ─ webhook ─┘                             ├─ SQLite: documents
                                                   └─ alarm: answers queued questions, processes uploads, sends reminders
 ```
 
-- **Documents** live in the bot's database, not in this repository. A text file is used as
-  written. A PDF is rewritten once by a strong model into a fact sheet (one fact per line,
-  each line naming its day and person) and then checked against the source by a second pass;
-  the owner sees the sheet and the checker's notes and can correct the sheet by hand.
+- **Documents** live in the bot's database, not in this repository. Text the owner types,
+  pastes or uploads as a file is used as written and can be edited on the page. PDF upload is
+  off unless a Gemini key is set (`docs/decisions.md` D14): then a PDF is rewritten once into a
+  fact sheet and checked against the source by a second pass.
 - **Answering**: all ready documents go into the prompt with today's weekday, date and time.
   Engines are tried in the order of `MODEL_CHAIN` (`wrangler.jsonc`); a busy or exhausted one
   is skipped. An answer from the last-resort engine carries a "please double-check" note.

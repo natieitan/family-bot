@@ -70,6 +70,8 @@ export interface Engine {
   readonly id: string;
   /** A last-resort model whose answers deserve a "please double-check" note. */
   readonly weak: boolean;
+  /** Whether the model can be handed a PDF itself, not just text. */
+  readonly readsFiles: boolean;
   complete(req: CompletionRequest): Promise<Completion>;
 }
 
@@ -102,6 +104,7 @@ function geminiSchema(schema: unknown): unknown {
 
 export class GeminiEngine implements Engine {
   readonly id: string;
+  readonly readsFiles = true;
 
   constructor(
     private readonly model: string,
@@ -248,6 +251,7 @@ function parseArguments(raw: unknown): Record<string, unknown> {
 
 export class WorkersAiEngine implements Engine {
   readonly id: string;
+  readonly readsFiles = false;
 
   constructor(
     private readonly model: string,

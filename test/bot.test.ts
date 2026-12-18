@@ -495,6 +495,12 @@ describe("documents", () => {
     expect(modelCalls).toEqual([]);
   });
 
+  it("reports whether PDF upload is available", async () => {
+    const cookie = await signIn(ADMIN);
+    // The test configuration includes a Gemini key, so it is; production without one says false.
+    expect((await web("/admin/state", { cookie })).body.engines.pdf).toBe(true);
+  });
+
   it("refuses file types it cannot read and oversized uploads", async () => {
     const cookie = await signIn(ADMIN);
     const word = await web("/admin/documents", { cookie, body: "x", headers: { "content-type": "application/msword", "x-file-name": "a.doc" } });
