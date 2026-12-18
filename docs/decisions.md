@@ -275,6 +275,10 @@ Left for the owner (see "Open for the owner"): an answer that survives leaving t
 verified quote under medicine answers, per-person invite links, the Telegram additions. Not
 done on the critic's advice: a service worker (a bad one stays on carers' phones after a fix,
 and an installed iPhone app has its own sign-in).
+Review record: ciso, PASS-WITH-NITS on the whole change. Nits, taken in the next change: the
+caching option is dropped after any one-off error followed by a good retry; that retry gets a
+full time budget again; "allowance spent" does not require that every engine was tried; a bare
+ten-digit number starting with 0 becomes a dial link.
 
 ## Not done
 - One bot for several families (today: one deployment per family; the single "family" object
