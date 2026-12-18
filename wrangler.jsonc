@@ -3,6 +3,9 @@
   "name": "family-bot",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-01",
+  // Values added in the Cloudflare dashboard survive a deploy. (Secrets always do; this covers
+  // one entered as plain text by mistake.)
+  "keep_vars": true,
   // One Durable Object holds all state (SQLite) and wakes itself with alarms.
   "durable_objects": { "bindings": [{ "name": "BOT", "class_name": "FamilyBot" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["FamilyBot"] }],

@@ -418,27 +418,27 @@ describe("misconfigured codes", () => {
     for (const [join, admin, tryCode] of [[same, same, same], ["seven77", ADMIN, "seven77"], ["", ADMIN, ADMIN], [JOIN, "", JOIN]] as const) {
       await withCodes(join, admin, async () => {
         const stub = bot();
-        expect(await stub.webLogin(tryCode, "x", `addr-${join}-${admin}`)).toBeNull();
+        expect(await stub.webLogin(tryCode, "x", `addr-${join}-${admin}`)).toMatchObject({ error: "setup" });
       });
     }
   });
 
   it("accepts punctuation in a code, and refuses spaces and non-ASCII characters", async () => {
     await withCodes("fam!ly#2026", "0wner$%^&*()", async () => {
-      expect((await bot().webLogin("fam!ly#2026", "x", "addr-p1"))?.role).toBe("member");
-      expect((await bot().webLogin("0wner$%^&*()", "x", "addr-p2"))?.role).toBe("admin");
+      expect(await bot().webLogin("fam!ly#2026", "x", "addr-p1")).toMatchObject({ role: "member" });
+      expect(await bot().webLogin("0wner$%^&*()", "x", "addr-p2")).toMatchObject({ role: "admin" });
     });
     for (const bad of ["with space1", "קודבעברית12"]) {
       await withCodes(bad, ADMIN, async () => {
-        expect(await bot().webLogin(bad, "x", `addr-${bad.length}`)).toBeNull();
+        expect(await bot().webLogin(bad, "x", `addr-${bad.length}`)).toMatchObject({ error: "setup" });
       });
     }
   });
 
   it("accepts codes of eight characters, the shortest allowed", async () => {
     await withCodes("eight888", "owner999", async () => {
-      expect((await bot().webLogin("eight888", "x", "addr-8"))?.role).toBe("member");
-      expect((await bot().webLogin("owner999", "x", "addr-9"))?.role).toBe("admin");
+      expect(await bot().webLogin("eight888", "x", "addr-8")).toMatchObject({ role: "member" });
+      expect(await bot().webLogin("owner999", "x", "addr-9")).toMatchObject({ role: "admin" });
     });
   });
 
@@ -644,7 +644,25 @@ describe("the browser page", () => {
     for (let i = 0; i < LIMITS.joinAttemptsPerChatHour; i++) {
       expect((await web("/login", { json: { code: `guess-${i}`, name: "x" } })).status).toBe(401);
     }
-    expect((await web("/login", { json: { code: JOIN, name: "x" } })).status).toBe(401);
+    const limited = await web("/login", { json: { code: JOIN, name: "x" } });
+    expect(limited.status).toBe(429);
+    expect(limited.body.error).toContain("יותר מדי ניסיונות");
+  });
+
+  it("says what is wrong when the secrets are missing, and forgives a pasted space or line break", async () => {
+    await runInDurableObject(bot(), async (instance: FamilyBot) => {
+      const env = (instance as any).env;
+      const saved = { join: env.JOIN_CODE, admin: env.ADMIN_CODE };
+      try {
+        env.JOIN_CODE = undefined;
+        expect(await bot().webLogin(ADMIN, "x", "addr-s1")).toEqual({ error: "setup", detail: "הסוד JOIN_CODE לא מוגדר" });
+        env.JOIN_CODE = `  ${saved.join}\n`;
+        expect(await bot().webLogin(saved.join, "x", "addr-s2")).toMatchObject({ role: "member" });
+      } finally {
+        env.JOIN_CODE = saved.join;
+        env.ADMIN_CODE = saved.admin;
+      }
+    });
   });
 
   it("serves nothing without a session, and nothing of the owner's to a member", async () => {

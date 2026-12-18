@@ -92,9 +92,12 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
     const code = typeof body?.code === "string" ? body.code.slice(0, 200) : "";
     const name = typeof body?.name === "string" ? body.name : "";
     const client = request.headers.get("cf-connecting-ip") ?? "unknown";
-    const session = await stub.webLogin(code, name, client);
-    // One answer for a wrong code and for too many tries: nothing to learn from the difference.
-    if (!session) return json({ error: "הקוד לא התקבל." }, 401);
+    const session = await stub.webLogin(code.trim(), name, client);
+    if ("error" in session) {
+      if (session.error === "setup") return json({ error: `הבוט עוד לא מוכן לכניסה: ${session.detail}. מגדירים את הסודות ב‑Cloudflare.` }, 503);
+      if (session.error === "limited") return json({ error: "יותר מדי ניסיונות שגויים מהרשת הזו. אפשר לנסות שוב בעוד שעה, או מרשת אחרת." }, 429);
+      return json({ error: "הקוד לא התקבל." }, 401);
+    }
     return json({ name: session.name, role: session.role }, 200, { "set-cookie": sessionCookie(session.token, COOKIE_MAX_AGE) });
   }
   if (path === "/logout" && method === "POST") {

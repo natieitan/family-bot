@@ -187,11 +187,24 @@ export class FamilyBot extends DurableObject<Env> {
    * travel inside an invite link should keep to letters, digits, "-" and "_", which survive in a URL.
    */
   private codes(): { join: string; admin: string } | null {
-    const ok = (c: string | undefined): c is string => !!c && /^[\x21-\x7e]{8,64}$/.test(c);
-    const { JOIN_CODE: join, ADMIN_CODE: admin } = this.env;
-    if (ok(join) && ok(admin) && join !== admin) return { join, admin };
-    if (join || admin) log("codes_misconfigured", { join: ok(join), admin: ok(admin), same: !!join && join === admin });
-    return null;
+    return this.checkCodes().codes;
+  }
+
+  /** The codes when usable, otherwise what is wrong with them, in words the owner can act on. */
+  private checkCodes(): { codes: { join: string; admin: string } | null; problem: string } {
+    // A space or line break picked up while pasting into the dashboard is not part of the code.
+    const join = (this.env.JOIN_CODE ?? "").trim();
+    const admin = (this.env.ADMIN_CODE ?? "").trim();
+    const shape = /^[\x21-\x7e]{8,64}$/;
+    const problems: string[] = [];
+    for (const [name, value] of [["JOIN_CODE", join], ["ADMIN_CODE", admin]] as const) {
+      if (!value) problems.push(`הסוד ${name} לא מוגדר`);
+      else if (!shape.test(value)) problems.push(`הסוד ${name} לא תקין (8 עד 64 תווים באנגלית, בלי רווחים)`);
+    }
+    if (!problems.length && join === admin) problems.push("שני הקודים זהים");
+    if (!problems.length) return { codes: { join, admin }, problem: "" };
+    log("codes_misconfigured", { problems: problems.length });
+    return { codes: null, problem: problems.join("; ") };
   }
 
   private get tz(): string {
@@ -652,19 +665,26 @@ export class FamilyBot extends DurableObject<Env> {
 
   // --- the browser page ---------------------------------------------------
 
-  /** Signs a browser in with the family code or the owner's code. Returns the session token for the cookie. */
-  async webLogin(code: string, name: string, clientKey: string): Promise<{ token: string; role: "admin" | "member"; name: string } | null> {
+  /**
+   * Signs a browser in with the family code or the owner's code. Returns the session token for
+   * the cookie, or why not: the bot is not set up, too many wrong tries, or a wrong code.
+   */
+  async webLogin(code: string, name: string, clientKey: string): Promise<
+    { token: string; role: "admin" | "member"; name: string } | { error: "setup" | "limited" | "wrong"; detail?: string }
+  > {
     const now = Date.now();
+    const { codes, problem } = this.checkCodes();
+    // Nobody can get in until the owner fixes the secrets, so say what is wrong; a try made meanwhile is not held against anyone.
+    if (!codes) return { error: "setup", detail: problem };
     // Failed tries are limited per client address, hashed down to a number.
     const key = -1 * (parseInt((await sha256Hex(`web:${clientKey}`)).slice(0, 12), 16) + 1);
-    if (!this.store.mayTryJoin(key, now, LIMITS.joinAttemptsPerChatHour)) return null;
-    const codes = this.codes();
-    const isAdmin = !!codes && !!code && (await secretsEqual(code, codes.admin));
-    const isMember = !!codes && !!code && (await secretsEqual(code, codes.join));
+    if (!this.store.mayTryJoin(key, now, LIMITS.joinAttemptsPerChatHour)) return { error: "limited" };
+    const isAdmin = !!code && (await secretsEqual(code, codes.admin));
+    const isMember = !!code && (await secretsEqual(code, codes.join));
     if (!isAdmin && !isMember) {
       this.store.recordJoinFailure(key, now);
       log("web_login_rejected");
-      return null;
+      return { error: "wrong" };
     }
     const role = isAdmin ? "admin" : "member";
     const codeHash = await sha256Hex(`code:${code}`);
