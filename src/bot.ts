@@ -744,8 +744,8 @@ export class FamilyBot extends DurableObject<Env> {
     // The page lets a few questions wait at once; the same ceiling as a Telegram chat's queue.
     const open = this.webOpen.get(chatId) ?? 0;
     if (open >= LIMITS.pendingPerChat) return { ok: false, text: TEXT.stillWorking };
-    this.webOpen.set(chatId, open + 1);
     this.store.recordUsage(chatId, now);
+    this.webOpen.set(chatId, open + 1);
     try {
       return await this.ask(chatId, s.name, text, false);
     } finally {
