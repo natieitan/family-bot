@@ -132,6 +132,24 @@ when a `GEMINI_API_KEY` secret is set; that sends the PDF to Google's free tier 
 the owner's call per document. Without the key the page and the bot say that PDF is not
 supported and to paste the text instead.
 
+## D15 — Answers come from the documents and the clock only (OWNER, 2026-12-18)
+The bot answered a recipe request from general knowledge. The owner ruled that it must not: it
+answers from the family's documents and from the facts the server attaches to each question
+(weekday, date, time, and what follows from them, such as "how long until pickup"), and
+declines everything else in one sentence. A new kind of permitted fact is added the same way:
+the server attaches it to the question and the instructions in `buildSystem` name it.
+Checked on the live model (Gemma 4 26B) with the owner's own document, 12 questions: recipe,
+poem, translation and arithmetic declined; date, time, date arithmetic and document facts
+answered; a missing dose and a missing phone number reported as not in the documents.
+This is an instruction to a model, not a filter: a determined family member can probably talk
+it into a general answer. That is accepted; the people asking are the family.
+
+## D16 — Several questions at once on the browser page (OWNER asked, 2026-12-18)
+The page no longer locks the text box while an answer is on its way: up to three questions may
+wait, and each answer appears under its own question. Questions sent together do not see each
+other's answers. The server now stores a question together with its answer when the turn ends,
+so overlapping turns cannot leave the history with swapped answers.
+
 ## Not done
 - One bot for several families (today: one deployment per family; the single "family" object
   would become one object per family, with per-family codes).

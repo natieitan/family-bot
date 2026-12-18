@@ -2,7 +2,7 @@
 // Everything shown is set through textContent, so nothing from the server or a document is run as HTML.
 
 const app = document.getElementById("app");
-const state = { me: null, view: "chat", messages: [], waiting: false, admin: null, error: "" };
+const state = { me: null, view: "chat", messages: [], draft: "", chat: null, admin: null, error: "" };
 
 function el(tag, props = {}, ...children) {
   const node = document.createElement(tag);
@@ -97,6 +97,22 @@ function renderLogin(code) {
 
 // --- chat ----------------------------------------------------------------------
 
+// How many questions one person may have in the air at once.
+const MAX_WAITING = 3;
+
+// Draws one message into its own element. Later changes (the seconds counter, the answer arriving)
+// repaint only that element, so whatever is being typed below is never disturbed.
+function paint(m) {
+  m.node ??= el("div");
+  m.node.className = `msg ${m.who}${m.failed ? " failed" : ""}${m.wait ? " wait" : ""}`;
+  m.node.replaceChildren(...(m.wait ? [m.text] : linked(m.text)));
+  return m.node;
+}
+
+function waitingCount() {
+  return state.messages.filter((m) => m.wait).length;
+}
+
 function renderChat() {
   const log = el("div", { class: "log" });
   if (!state.messages.length) {
@@ -107,42 +123,71 @@ function renderChat() {
         el("b", { text: state.me.documents ? `שלום ${state.me.name}` : "עוד לא הועלה מסמך" }),
         state.me.documents
           ? "אפשר לשאול כל דבר שכתוב במסמכים של המשפחה. למשל: מתי אוספים היום?"
-          : state.me.role === "admin" ? "עוברים ל״ניהול״ ומעלים PDF או קובץ טקסט." : "בעל הבוט צריך להעלות מסמך קודם.",
+          : state.me.role === "admin" ? "עוברים ל״ניהול״ ומעלים קובץ טקסט או מדביקים טקסט." : "בעל הבוט צריך להעלות מסמך קודם.",
       ),
     );
   }
-  for (const m of state.messages) {
-    log.append(el("div", { class: `msg ${m.who}${m.failed ? " failed" : ""}${m.wait ? " wait" : ""}` }, ...(m.wait ? [m.text] : linked(m.text))));
-  }
+  for (const m of state.messages) log.append(paint(m));
 
-  const input = el("textarea", { rows: "1", maxlength: "2000", placeholder: "לשאול משהו…", "aria-label": "שאלה", disabled: state.waiting });
-  const send = el("button", { class: "primary", type: "submit", text: "שליחה", disabled: state.waiting });
+  const input = el("textarea", { rows: "1", maxlength: "2000", placeholder: "לשאול משהו…", "aria-label": "שאלה" });
+  input.value = state.draft;
+  const send = el("button", { class: "primary", type: "submit", text: "שליחה" });
+  input.addEventListener("input", () => { state.draft = input.value; });
   input.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
       form.requestSubmit();
     }
   });
-  const form = el("form", { class: "composer", onsubmit: (event) => { event.preventDefault(); ask(input.value); } }, input, send);
+  const form = el(
+    "form",
+    {
+      class: "composer",
+      onsubmit: (event) => {
+        event.preventDefault();
+        if (ask(input.value)) {
+          input.value = "";
+          state.draft = "";
+        }
+        input.focus();
+      },
+    },
+    input,
+    send,
+  );
+  state.chat = { log, send };
+  send.disabled = waitingCount() >= MAX_WAITING;
   app.replaceChildren(header(), log, form);
   log.scrollTop = log.scrollHeight;
-  if (!state.waiting) input.focus();
+  input.focus();
 }
 
-async function ask(text) {
+// Sends one question. Returns false when it was not sent, so the text stays in the box.
+// Several questions may be waiting at once; each answer lands under its own question.
+function ask(text) {
   const question = text.trim();
-  if (!question || state.waiting) return;
-  state.messages.push({ who: "me", text: question });
-  const pending = { who: "bot", text: "חושב…", wait: true };
-  state.messages.push(pending);
-  state.waiting = true;
-  renderChat();
+  if (!question || waitingCount() >= MAX_WAITING) return false;
+  const mine = { who: "me", text: question };
+  const answer = { who: "bot", text: "חושב…", wait: true };
+  const { log, send } = state.chat;
+  log.querySelector(".empty")?.remove();
+  state.messages.push(mine);
+  log.append(paint(mine));
+  // The answer goes right after its question even when an earlier one is still waiting.
+  state.messages.push(answer);
+  log.append(paint(answer));
+  log.scrollTop = log.scrollHeight;
+  send.disabled = waitingCount() >= MAX_WAITING;
+  deliver(question, answer);
+  return true;
+}
 
+async function deliver(question, answer) {
   // Answers take from a few seconds to a minute: show that it is still working.
   const started = Date.now();
   const timer = setInterval(() => {
-    pending.text = `חושב… ${Math.round((Date.now() - started) / 1000)} שניות`;
-    if (state.view === "chat") renderChat();
+    answer.text = `חושב… ${Math.round((Date.now() - started) / 1000)} שניות`;
+    paint(answer);
   }, 5000);
 
   let res;
@@ -152,12 +197,17 @@ async function ask(text) {
     res = { ok: false, status: 0, body: {} };
   }
   clearInterval(timer);
-  state.waiting = false;
-  state.messages.pop();
-  if (res.status === 401) return start();
   const body = res.body;
-  state.messages.push({ who: "bot", text: body.text || body.error || "אין חיבור. נסו שוב.", failed: !res.ok || body.ok === false });
-  if (state.view === "chat") renderChat();
+  answer.wait = false;
+  answer.failed = !res.ok || body.ok === false;
+  answer.text = res.status === 401 ? "צריך להיכנס שוב." : body.text || body.error || "אין חיבור. נסו שוב.";
+  // Keep the view where the reader is unless they were already at the bottom.
+  const log = state.chat?.log;
+  const atBottom = log ? log.scrollHeight - log.scrollTop - log.clientHeight < 80 : false;
+  paint(answer);
+  if (log && atBottom) log.scrollTop = log.scrollHeight;
+  if (state.chat) state.chat.send.disabled = waitingCount() >= MAX_WAITING;
+  if (res.status === 401 && waitingCount() === 0) start();
 }
 
 // --- shared header -------------------------------------------------------------

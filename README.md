@@ -1,8 +1,8 @@
 # family-bot
 
-A private assistant for one family. The owner uploads documents (a PDF, a text file);
-the family asks questions and gets answers from those documents, plus general facts such
-as today's date. Two ways in, one brain:
+A private assistant for one family. The owner adds documents (typed text, a text file);
+the family asks questions and gets answers from those documents and from the clock
+(today's weekday, date and time), and nothing else. Two ways in, one brain:
 
 - **A page in the browser**: questions and answers, and the owner's screen for documents.
 - **Telegram** (optional): the same questions, in a private chat or the family group, plus

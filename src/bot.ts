@@ -293,7 +293,12 @@ export class FamilyBot extends DurableObject<Env> {
     const [y, mo, d] = local.date.split("-");
     const userText = `[היום ${describeInstant(now, this.tz).split(" ").slice(0, 2).join(" ")} ${d}.${mo}.${y}, השעה ${local.time}] ${sender}: ${question}`;
     const history = this.store.recentMessages(chatId, LIMITS.historyMessages, now - LIMITS.historyWindow);
-    this.store.addMessage(chatId, "user", userText, now);
+    // The question and its answer are stored together when the turn ends, so that two questions
+    // asked at the same time (the browser page allows it) never end up with swapped answers.
+    const record = (reply: string) => {
+      this.store.addMessage(chatId, "user", userText, now);
+      this.store.addMessage(chatId, "assistant", reply, Date.now());
+    };
 
     const tools = canRemind ? this.reminderTools(chatId, sender) : null;
     const engines = this.engines(this.env.MODEL_CHAIN);
@@ -301,7 +306,7 @@ export class FamilyBot extends DurableObject<Env> {
       const { value, engine } = await withFallback(engines, now + LIMITS.answerDeadline, LIMITS.answerAttempt, (e, timeoutMs) =>
         answer({ engine: e, system: this.system(canRemind), history, userText, handlers: tools?.handlers ?? null, timeoutMs }),
       );
-      this.store.addMessage(chatId, "assistant", value.text, Date.now());
+      record(value.text);
       log("answered", { chat: chatId, engine: engine.id, ms: Date.now() - now, ...value.usage });
       return { ok: true, text: engine.weak ? `${value.text}\n\n${TEXT.weak}` : value.text };
     } catch (err) {
@@ -315,7 +320,7 @@ export class FamilyBot extends DurableObject<Env> {
         log("ask_failed", { error: String(err) });
       }
       // Keep turns paired, and do not leave the person guessing whether a reminder was saved.
-      this.store.addMessage(chatId, "assistant", TEXT.unanswered, Date.now());
+      record(TEXT.unanswered);
       return { ok: false, text: tools?.changed() ? `${apology}\n${TEXT.remindersKept}` : apology };
     } finally {
       // The model may have created or cancelled reminders even if the turn then failed.

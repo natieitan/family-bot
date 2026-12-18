@@ -26,6 +26,8 @@ let modelScript: any[] = [];
 let modelFail: ((model: string, call: number) => number | undefined) | undefined;
 /** Lets a test make Telegram refuse a call: return a Response to send it instead of success. */
 let tgFail: ((method: string, body: any) => Response | undefined) | undefined;
+/** Makes the fake model slow, so that calls overlap. */
+let modelDelayMs = 0;
 let nextMessageId = 1000;
 let nextUpdateId = 1;
 let nextChatId = 5000;
@@ -39,8 +41,9 @@ function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Respon
   if (url.hostname === "api.telegram.org" && url.pathname.includes("/file/")) {
     return Promise.resolve(new Response(new TextEncoder().encode(DOC)));
   }
-  return req.text().then((raw) => {
+  return req.text().then(async (raw) => {
     const body = raw ? JSON.parse(raw) : {};
+    if (modelDelayMs && url.hostname === "generativelanguage.googleapis.com") await new Promise((r) => setTimeout(r, modelDelayMs));
     if (url.hostname === "api.telegram.org") {
       const method = url.pathname.split("/").pop()!;
       tgCalls.push({ method, body });
@@ -147,6 +150,7 @@ beforeEach(async () => {
   await reset();
   tgFail = undefined;
   modelFail = undefined;
+  modelDelayMs = 0;
   tgCalls = [];
   modelCalls = [];
   modelScript = [textReply("ההופעה ב‑21:00.")];
@@ -713,6 +717,29 @@ describe("the browser page", () => {
     expect(res.body.ok).toBe(false);
     expect(res.body.text).toContain("מכסת השאלות לשעה");
     expect(modelCalls).toEqual([]);
+  });
+
+  it("keeps each answer with its own question when two are asked at the same time", async () => {
+    const cookie = await loadDocument();
+    modelCalls = [];
+    modelScript = [textReply("תשובה ראשונה"), textReply("תשובה שנייה"), textReply("תשובה שלישית")];
+    modelDelayMs = 50;
+    const both = await Promise.all([
+      web("/ask", { cookie, json: { question: "שאלה א" } }),
+      web("/ask", { cookie, json: { question: "שאלה ב" } }),
+    ]);
+    expect(both.map((r) => r.body.ok)).toEqual([true, true]);
+    // Which reply each question got, as the model provider saw it.
+    const given = new Map(modelCalls.map((c, i) => [c.body.contents.at(-1).parts[0].text, i === 0 ? "תשובה ראשונה" : "תשובה שנייה"]));
+
+    expect(modelCalls).toHaveLength(2);
+    modelDelayMs = 0;
+    await web("/ask", { cookie, json: { question: "שאלה ג" } });
+    const history = modelCalls[2]!.body.contents.slice(0, -1);
+    expect(history.map((m: any) => m.role)).toEqual(["user", "model", "user", "model"]);
+    for (let i = 0; i < history.length; i += 2) {
+      expect(history[i + 1].parts[0].text).toBe(given.get(history[i].parts[0].text));
+    }
   });
 
   it("works with no Telegram token at all", async () => {
