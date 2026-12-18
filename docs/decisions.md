@@ -162,6 +162,13 @@ strips the marks before an answer is shown or sent (`plainText`); the instructio
 forbid alternatives and closing notes that are not in the documents. A question can no longer
 begin with a bracket, so it cannot pose as the date line the server attaches.
 
+## D18 — The page remembers its conversation across a refresh (OWNER asked, 2026-12-18)
+The last 60 messages are kept in the browser's own storage, on the device, for up to seven days
+(the server's own limit, D8). Signing out or signing in clears them, so a shared phone does not
+show one person's questions to the next. The server is not asked for history: nothing new
+leaves the device and no new endpoint exists. A question that was still waiting when the page
+was reloaded is shown as unanswered.
+
 ## Not done
 - One bot for several families (today: one deployment per family; the single "family" object
   would become one object per family, with per-family codes).

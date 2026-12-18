@@ -81,6 +81,8 @@ function renderLogin(code) {
           error.textContent = res.body.error || "הכניסה נכשלה.";
           return;
         }
+        // Whoever signs in starts clean: the person before them on this device may be someone else.
+        forgetChat();
         await start();
       },
     },
@@ -107,6 +109,48 @@ function paint(m) {
   m.node.className = `msg ${m.who}${m.failed ? " failed" : ""}${m.wait ? " wait" : ""}`;
   m.node.replaceChildren(...(m.wait ? [m.text] : linked(m.text)));
   return m.node;
+}
+
+// The conversation is kept in this browser so that a refresh does not empty the screen.
+// It stays on the device: cleared on sign-out and on a new sign-in, and dropped after a week,
+// which is how long the server keeps it too. Storage may be unavailable (private window); then
+// the page simply works as before.
+const KEPT = { key: "fb_chat", messages: 60, ms: 7 * 24 * 60 * 60 * 1000 };
+
+function saveChat() {
+  try {
+    const rows = state.messages
+      .slice(-KEPT.messages)
+      .map((m) => (m.wait
+        ? { who: "bot", text: "התשובה לא הגיעה כי הדף נטען מחדש. אפשר לשאול שוב.", failed: true, at: m.at }
+        : { who: m.who, text: m.text, failed: m.failed === true, at: m.at }));
+    localStorage.setItem(KEPT.key, JSON.stringify(rows));
+  } catch {
+    // nothing kept; not an error
+  }
+}
+
+function loadChat() {
+  try {
+    const rows = JSON.parse(localStorage.getItem(KEPT.key) || "[]");
+    const since = Date.now() - KEPT.ms;
+    return Array.isArray(rows)
+      ? rows
+          .filter((m) => m && (m.who === "me" || m.who === "bot") && typeof m.text === "string" && m.at > since)
+          .map((m) => ({ who: m.who, text: m.text.slice(0, 8000), failed: m.failed === true, at: m.at }))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function forgetChat() {
+  state.messages = [];
+  try {
+    localStorage.removeItem(KEPT.key);
+  } catch {
+    // nothing to remove
+  }
 }
 
 function waitingCount() {
@@ -167,8 +211,8 @@ function renderChat() {
 function ask(text) {
   const question = text.trim();
   if (!question || waitingCount() >= MAX_WAITING) return false;
-  const mine = { who: "me", text: question };
-  const answer = { who: "bot", text: "חושב…", wait: true };
+  const mine = { who: "me", text: question, at: Date.now() };
+  const answer = { who: "bot", text: "חושב…", wait: true, at: Date.now() };
   const { log, send } = state.chat;
   log.querySelector(".empty")?.remove();
   state.messages.push(mine);
@@ -178,6 +222,7 @@ function ask(text) {
   log.append(paint(answer));
   log.scrollTop = log.scrollHeight;
   send.disabled = waitingCount() >= MAX_WAITING;
+  saveChat();
   deliver(question, answer);
   return true;
 }
@@ -205,6 +250,8 @@ async function deliver(question, answer) {
   const log = state.chat?.log;
   const atBottom = log ? log.scrollHeight - log.scrollTop - log.clientHeight < 80 : false;
   paint(answer);
+  // After a sign-out the answer belongs to a conversation that was cleared: do not bring it back.
+  if (state.messages.includes(answer)) saveChat();
   if (log && atBottom) log.scrollTop = log.scrollHeight;
   if (state.chat) state.chat.send.disabled = waitingCount() >= MAX_WAITING;
   if (res.status === 401 && waitingCount() === 0) start();
@@ -222,7 +269,7 @@ function header() {
     state.me.role === "admin" ? el("div", { class: "tabs" }, tab("chat", "שאלות"), tab("admin", "ניהול")) : el("span", { class: "who", text: state.me.name }),
     el("button", {
       class: "quiet", type: "button", text: "יציאה",
-      onclick: async () => { await postJson("/logout", {}); state.messages = []; state.me = null; renderLogin(""); },
+      onclick: async () => { await postJson("/logout", {}); forgetChat(); state.me = null; renderLogin(""); },
     }),
   );
 }
@@ -434,6 +481,7 @@ async function start() {
   const res = await api("/me");
   if (!res.ok) return renderLogin(code);
   state.me = res.body;
+  if (!state.messages.length) state.messages = loadChat();
   show(state.view === "admin" && state.me.role === "admin" ? "admin" : "chat");
 }
 
