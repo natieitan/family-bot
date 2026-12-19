@@ -1,8 +1,9 @@
 // What the model is told and the loop that lets it use the reminder tools.
 // Nothing here knows which model answers: that is the engine's business.
 
-import type { Engine, ToolDef, ToolResult, Turn } from "./engine";
+import { EngineError, type Engine, type ToolDef, type ToolResult, type Turn } from "./engine";
 import type { HistoryRow } from "./store";
+import { log } from "./util";
 
 export interface ToolHandlers {
   create_reminder(input: Record<string, unknown>): string;
@@ -209,7 +210,10 @@ export async function answer(args: {
     }).catch((err: unknown) => {
       // Once a tool has run, a reminder may already exist. Failing here would send the question to
       // the next engine, which could create the same reminder again in other words (D35).
-      if (round > 1) return null;
+      if (round > 1) {
+        log("round_failed", { engine: args.engine.id, round, error: err instanceof EngineError ? err.kind : err instanceof Error ? err.name : typeof err });
+        return null;
+      }
       throw err;
     });
     if (!response) {

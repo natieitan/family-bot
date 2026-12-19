@@ -84,7 +84,7 @@ into text there. The page's own PDF reading uses no model and does not change. R
 
 1. Talk to @BotFather, `/newbot`, keep the token.
 2. Add two more secrets in the Cloudflare project: `TELEGRAM_BOT_TOKEN`, and `TELEGRAM_WEBHOOK_SECRET`
-   (16-64 random letters and digits). Then register the webhook once, from any computer:
+   (16-256 characters: letters, digits, `_` or `-`). Then register the webhook once, from any computer:
    `TELEGRAM_BOT_TOKEN=… TELEGRAM_WEBHOOK_SECRET=… WORKER_URL=https://<address> node scripts/telegram-setup.mjs`
 3. Owner: open `https://t.me/<bot>?start=<ADMIN_CODE>` and press Start. Alerts arrive in this chat,
    and a PDF or text file sent here is added as a document.

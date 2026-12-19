@@ -288,6 +288,11 @@ export class Store {
     return true;
   }
 
+  /** The name a group had when it joined, if any. */
+  chatTitle(chatId: number): string | null {
+    return this.first<{ title: string | null }>("SELECT title FROM chats WHERE chat_id = ?", chatId)?.title ?? null;
+  }
+
   authorizedChats(): ChatRow[] {
     return this.all<ChatRow>("SELECT * FROM chats WHERE authorized_at IS NOT NULL ORDER BY authorized_at ASC");
   }
@@ -464,6 +469,11 @@ export class Store {
 
   markExpired(id: number): void {
     this.sql.exec("UPDATE deliveries SET status = 'expired' WHERE id = ? AND status = 'sent'", id);
+  }
+
+  /** The "never confirmed" notice is one more copy to mark when someone confirms late. */
+  addExpiredCopy(id: number, messageId: number): void {
+    this.sql.exec("UPDATE deliveries SET message_ids = message_ids || ',' || ? WHERE id = ? AND status = 'expired'", String(messageId), id);
   }
 
   /** Returns the row only if this call is the one that confirmed it. */

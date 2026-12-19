@@ -63,6 +63,10 @@ export const LIMITS = {
   answerDeadline: 150_000,
   /** Questions one chat may have waiting; more are turned away until the bot catches up. */
   pendingPerChat: 3,
+  /** An answer Telegram refused is sent once more after this long… */
+  answerResend: 2000,
+  /** …or after the wait Telegram asked for; a longer wait than this is not waited out, as questions are answered one at a time. */
+  answerResendMax: 15_000,
   uploadBytes: 10 * 1024 * 1024,
   documents: 20,
   /** All switched-on documents together: they are read in full on every question. */
@@ -89,6 +93,7 @@ export const TEXT = {
   help: [
     "אפשר לשאול אותי כל דבר שכתוב במסמכים של המשפחה, למשל: מתי אוספים היום? מה החוג מחר ומה להביא? איך עושים את שגרת הערב?",
     "אפשר גם לבקש תזכורת: תזכיר לנו מחר ב‑17:30 לצאת. או: תזכיר כל יום ב‑8:00 לתת תרופה, עם אישור.",
+    "תזכורת שנשמרה מופיעה בתשובה שלי עם המספר שלה. אם אין מספר, היא לא נשמרה.",
     "",
     "‎/reminders — התזכורות הפעילות",
     "‎/forget — למחוק את היסטוריית השיחה שלי בצ'אט הזה",
@@ -97,9 +102,9 @@ export const TEXT = {
   ].join("\n"),
   noReminders: "אין תזכורות פעילות.",
   forgot: "מחקתי את היסטוריית השיחה בצ'אט הזה. התזכורות נשארו.",
-  textOnly: "כרגע אני קורא רק הודעות טקסט.",
+  textOnly: "אני קורא רק הודעות כתובות, לא הקלטות ולא תמונות. אפשר לכתוב לי את השאלה.",
   tooLong: "ההודעה ארוכה מדי בשבילי. אפשר לקצר?",
-  rateLimited: "הגענו למכסת השאלות לשעה הזו. נסו שוב בעוד כמה דקות.",
+  rateLimited: "שאלתם אותי הרבה בשעה האחרונה ואני צריך הפסקה. אפשר לנסות שוב בעוד שעה, ואם זה דחוף, שאלו את מי ששלח לכם את הקישור.",
   dailyLimit: "עניתי היום על הרבה שאלות ואני צריך הפסקה עד מחר. בינתיים אפשר לשאול את מי ששלח לכם את הקישור.",
   busy: "אני עמוס כרגע. נסו שוב בעוד כמה דקות, ואם זה דחוף, שאלו את מי ששלח לכם את הקישור.",
   // No hour in these two: the provider's documented reset time did not hold on this account (D27).
@@ -113,7 +118,13 @@ export const TEXT = {
   done: "✓ בוצע",
   ackSaved: "נרשם ✓",
   ackUnknown: "התזכורת הזו כבר לא פעילה.",
-  ownerOnly: "הפקודה הזו שמורה לבעל הבוט.",
+  // Written by the server, never by a model: the proof that a reminder was really saved or cancelled.
+  reminderSaved: "✓ נשמרה תזכורת",
+  reminderCancelled: "✓ בוטלה תזכורת",
+  // Said when a model's reply held nothing but an imitation of the two lines above.
+  nothingSaid: "לא הצלחתי לנסח תשובה. אם ביקשתם תזכורת, אפשר לבדוק מה נשמר:\n‎/reminders",
+  lateAckHint: "אם זה נעשה, אפשר עדיין לסמן כאן.",
+  ownerOnly: "את הפקודה הזו יכול לשלוח רק מי שהקים את העוזר.",
   groupOnly: "הפקודה הזו מיועדת לקבוצה.",
   groupAlways: "מעכשיו אני עונה לכל הודעה בקבוצה הזו, בלי תיוג. לחזור לתיוג בלבד: ‎/mention\nאם אני לא מגיב להודעות רגילות, צריך להפוך אותי למנהל בקבוצה, כי בלי זה טלגרם לא מעביר לי אותן. כדאי לכבות לי שם את כל ההרשאות: אני לא צריך אף אחת מהן.",
   groupMention: "חזרתי לענות בקבוצה הזו רק כשמתייגים אותי או משיבים להודעה שלי.",
@@ -132,6 +143,8 @@ interface Question {
   isGroup: boolean;
   sender: string;
   question: string;
+  /** When the question arrived. Missing on rows queued by an older version. */
+  at?: number;
 }
 
 /** Answers in the chat a message came from; `keys` shows or removes the ready-made questions. */
@@ -155,6 +168,31 @@ function displayName(user: TgUser | undefined): string {
 
 function cleanName(name: string): string {
   return name.replace(/\s+/g, " ").trim().slice(0, 40) || "מישהו";
+}
+
+/** Names and titles are chosen by the other side: flattened so they cannot fake extra lines in an alert. */
+const flat = (text: string) => text.replace(/\s+/g, " ").slice(0, 60);
+
+/** One reminder as `/reminders` shows it, and as the receipt under an answer does. */
+function reminderRow(r: { id: number; text: string; needs_ack: number | boolean }, schedule: Schedule): string {
+  return `#${r.id} · ${describeSchedule(schedule)}${r.needs_ack ? " · עם אישור" : ""}\n${r.text}`;
+}
+
+/**
+ * Only the server should write a receipt line. A model's line whose first words are a receipt's
+ * (whatever marks, bullets or invisible characters come before or between them) is dropped, so
+ * a reminder that was never saved does not look saved. Look-alikes in other words still pass:
+ * the proof of a reminder is /reminders, and the help text says so.
+ */
+function withoutForgedReceipts(text: string): string {
+  // The words of a receipt, without its check mark: compared letters to letters.
+  const words = (line: string) => line.replace(/[\p{Cf}\ufe00-\ufe0f]/gu, "").replace(/^[^\p{L}]+/u, "").replace(/\s+/g, " ");
+  const receipts = [words(TEXT.reminderSaved), words(TEXT.reminderCancelled)];
+  return text
+    .split("\n")
+    .filter((line) => !receipts.some((r) => words(line).startsWith(r)))
+    .join("\n")
+    .trim();
 }
 
 function messageIds(d: DeliveryRow): number[] {
@@ -311,12 +349,14 @@ export class FamilyBot extends DurableObject<Env> {
     return null;
   }
 
-  private async ask(chatId: number, sender: string, question: string, canRemind: boolean): Promise<AskResult> {
+  /** `askedAt`: when the question arrived. "Today" is that moment, even when the answer comes after midnight. */
+  private async ask(chatId: number, sender: string, question: string, canRemind: boolean, askedAt?: number): Promise<AskResult> {
     const now = Date.now();
-    const local = localParts(now, this.tz);
+    const asked = askedAt ?? now;
+    const local = localParts(asked, this.tz);
     const [y, mo, d] = local.date.split("-");
     // The opening bracket is the system's; a question may not start with one of its own.
-    const userText = `[היום ${describeInstant(now, this.tz).split(" ").slice(0, 2).join(" ")} ${d}.${mo}.${y}, השעה ${local.time}] ${sender}: ${question.replace(/^[\s\[]+/, "")}`;
+    const userText = `[היום ${describeInstant(asked, this.tz).split(" ").slice(0, 2).join(" ")} ${d}.${mo}.${y}, השעה ${local.time}] ${sender}: ${question.replace(/^[\s\[]+/, "")}`;
     const history = this.store.recentMessages(chatId, LIMITS.historyMessages, now - LIMITS.historyWindow);
     // The question and its answer are stored together when the turn ends, so that two questions
     // asked at the same time (the browser page allows it) never end up with swapped answers.
@@ -331,9 +371,16 @@ export class FamilyBot extends DurableObject<Env> {
       const { value, engine } = await withFallback(engines, now + LIMITS.answerDeadline, LIMITS.answerAttempt, (e, timeoutMs) =>
         answer({ engine: e, system: this.system(canRemind), history, userText, handlers: tools?.handlers ?? null, timeoutMs }),
       );
-      record(value.text);
+      const receipts = tools?.receipts() ?? [];
+      // Where reminders exist, an imitation of a receipt is taken out before anything is kept or sent:
+      // left in the stored conversation, a later turn could read it back and repeat it.
+      const said = tools ? withoutForgedReceipts(value.text) || (receipts.length ? "" : TEXT.nothingSaid) : value.text;
+      record(said || TEXT.nothingSaid);
       log("answered", { chat: chatId, engine: engine.id, ms: Date.now() - now, ...value.usage });
-      return { ok: true, text: engine.weak ? `${value.text}\n\n${TEXT.weak}` : value.text, engine: engine.id };
+      // What was really saved or cancelled, in the server's words. Added to what is sent and never to
+      // the stored conversation: a model that read receipts back would learn to write them itself.
+      const text = [...(said ? [said] : []), ...(engine.weak ? [TEXT.weak] : []), ...receipts].join("\n\n");
+      return { ok: true, text, engine: engine.id };
     } catch (err) {
       let apology = TEXT.failed;
       if (err instanceof ChainExhausted) {
@@ -389,15 +436,19 @@ export class FamilyBot extends DurableObject<Env> {
       return;
     }
 
+    if (!msg.text) {
+      // A group that answers every message says so to a recording or a picture too; a sticker, a
+      // service message, and anything in a group that answers only when tagged, get no reply.
+      const media = !!(msg.voice || msg.audio || msg.video_note || msg.video || msg.photo);
+      if (!isGroup || (media && this.groupAlways(chatId))) await reply(TEXT.textOnly);
+      return;
+    }
+
     let question = text;
     if (isGroup) {
       const addressed = await this.addressedInGroup(msg, this.groupAlways(chatId));
       if (addressed === null) return;
       question = addressed;
-    }
-    if (!msg.text) {
-      if (!isGroup) await reply(TEXT.textOnly);
-      return;
     }
     if (!question) return;
     const refusal = this.refusal(chatId, question, now);
@@ -413,7 +464,7 @@ export class FamilyBot extends DurableObject<Env> {
     // the question is written down here and answered from the alarm.
     // Counted now, with the check, so a burst cannot slip past the limits while earlier questions wait.
     this.store.recordUsage(chatId, now);
-    const q: Question = { chatId, messageId: msg.message_id, isGroup, sender: displayName(msg.from), question };
+    const q: Question = { chatId, messageId: msg.message_id, isGroup, sender: displayName(msg.from), question, at: now };
     this.store.pushInbox(chatId, q, now);
     await this.ctx.storage.setAlarm(now);
   }
@@ -442,7 +493,7 @@ export class FamilyBot extends DurableObject<Env> {
     })();
     let result: AskResult;
     try {
-      result = await this.ask(q.chatId, q.sender, q.question, true);
+      result = await this.ask(q.chatId, q.sender, q.question, true, q.at);
     } finally {
       working = false;
       finished();
@@ -451,9 +502,25 @@ export class FamilyBot extends DurableObject<Env> {
     // In the owner's own chat the answer ends with the model that gave it, as on the owner's page (D29).
     // Never in a group, where everyone would read it, and never in anyone else's chat.
     const by = !q.isGroup && q.chatId === this.ownerChatId && result.engine ? `\n\n(${shortEngine(result.engine)})` : "";
-    await tg
-      .sendMessage(q.chatId, result.text + by, q.isGroup ? { replyTo: q.messageId } : {})
-      .catch((err) => log("send_failed", { chat: q.chatId, error: String(err) }));
+    const send = () => tg.sendMessage(q.chatId, result.text + by, q.isGroup ? { replyTo: q.messageId } : {});
+    try {
+      await send();
+    } catch (err) {
+      log("send_failed", { chat: q.chatId, error: String(err) });
+      // The conversation already holds this answer, so losing it here would be silent: once more.
+      // Not when the bot was removed or the request is wrong (400, 403), and not when Telegram asks
+      // for a longer wait than the queue can spare: sending early would only lengthen that wait.
+      const tgErr = err instanceof TelegramError ? err : undefined;
+      const asked = tgErr?.retryAfter !== undefined ? tgErr.retryAfter * 1000 : LIMITS.answerResend;
+      if (tgErr?.status === 400 || tgErr?.status === 403 || asked > LIMITS.answerResendMax) return;
+      await this.pause(asked);
+      await send().catch((again) => log("send_failed", { chat: q.chatId, retry: true, error: String(again) }));
+    }
+  }
+
+  /** A wait between two tries. A method of its own so a test can skip the wait. */
+  private pause(ms: number): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
   private groupAlways(chatId: number): boolean {
@@ -583,8 +650,7 @@ export class FamilyBot extends DurableObject<Env> {
     await reply(isPrivate ? TEXT.joined : TEXT.joinedGroup, this.quickKeys(msg));
     const owner = this.ownerChatId;
     if (owner !== undefined && owner !== chatId) {
-      // Names and titles are chosen by the other side: flatten them so they cannot fake extra lines here.
-      const title = (msg.chat.title ?? "").replace(/\s+/g, " ").slice(0, 60);
+      const title = flat(msg.chat.title ?? "");
       const what = isPrivate ? `צ'אט פרטי של "${displayName(msg.from)}"` : `הקבוצה "${title}" (צירף: "${displayName(msg.from)}")`;
       // Every join is reported, so this bypasses the hourly limit on owner alerts.
       await this.tg!
@@ -825,7 +891,7 @@ export class FamilyBot extends DurableObject<Env> {
     this.store.recordUsage(chatId, now);
     this.webOpen.set(chatId, open + 1);
     try {
-      const { engine, ...result } = await this.ask(chatId, s.name, text, false);
+      const { engine, ...result } = await this.ask(chatId, s.name, text, false, now);
       // The model's name means something to the owner only; everyone else gets the answer alone.
       const by = s.role === "admin" && engine ? shortEngine(engine) : undefined;
       return { ...result, at: Date.now(), ...(by ? { engine: by } : {}) };
@@ -932,14 +998,14 @@ export class FamilyBot extends DurableObject<Env> {
   private listReminders(chatId: number): string {
     const rows = this.store.activeReminders(chatId);
     if (!rows.length) return TEXT.noReminders;
-    return rows
-      .map((r) => `#${r.id} · ${describeSchedule(scheduleOf(r))}${r.needs_ack ? " · עם אישור" : ""}\n${r.text}`)
-      .join("\n\n");
+    return rows.map((r) => reminderRow(r, scheduleOf(r))).join("\n\n");
   }
 
   /** What the model can do. Each handler throws a plain-English Error on bad input, which the model reads. */
-  private reminderTools(chatId: number, createdBy: string): { handlers: ToolHandlers; changed: () => boolean } {
+  private reminderTools(chatId: number, createdBy: string): { handlers: ToolHandlers; changed: () => boolean; receipts: () => string[] } {
     let changed = false;
+    /** One line per reminder really created or cancelled in this turn, for the person to see. */
+    const receipts: string[] = [];
     const handlers: ToolHandlers = {
       create_reminder: (input) => {
         const now = Date.now();
@@ -979,18 +1045,21 @@ export class FamilyBot extends DurableObject<Env> {
         }
         const id = this.store.createReminder({ chatId, text, schedule, needsAck: input.needs_ack, nextDue, createdBy, now });
         changed = true;
+        receipts.push(`${TEXT.reminderSaved} ${reminderRow({ id, text: text.replace(/\s+/g, " "), needs_ack: input.needs_ack }, schedule)}`);
         return `Created reminder #${id}: "${text}", ${describeSchedule(schedule)}${input.needs_ack ? ", with confirmation" : ""}. Next send: ${describeInstant(nextDue, this.tz)}.`;
       },
       list_reminders: () => this.listReminders(chatId),
       cancel_reminder: (input) => {
         const id = Number(input.id);
         if (!Number.isInteger(id)) throw new Error("id must be an integer.");
-        if (!this.store.cancelReminder(chatId, id)) throw new Error(`No active reminder #${id} in this chat.`);
+        const row = this.store.activeReminders(chatId).find((r) => r.id === id);
+        if (!row || !this.store.cancelReminder(chatId, id)) throw new Error(`No active reminder #${id} in this chat.`);
         changed = true;
+        receipts.push(`${TEXT.reminderCancelled} ${reminderRow({ ...row, text: row.text.replace(/\s+/g, " ") }, scheduleOf(row))}`);
         return `Cancelled reminder #${id}.`;
       },
     };
-    return { handlers, changed: () => changed };
+    return { handlers, changed: () => changed, receipts: () => [...receipts] };
   }
 
   // --- reminders: delivery ------------------------------------------------
@@ -1045,8 +1114,10 @@ export class FamilyBot extends DurableObject<Env> {
       if (Date.now() - (d.last_sent_at ?? 0) < LIMITS.nagInterval) continue;
       if (d.nags_sent >= LIMITS.maxNags) {
         this.store.markExpired(d.id);
+        // Not a dead end: a late press still counts, here or on any earlier copy.
         await tg
-          .sendMessage(d.chat_id, `⚠️ לא קיבלתי אישור: ${d.text}`)
+          .sendMessage(d.chat_id, `⚠️ לא קיבלתי אישור: ${d.text}\n${TEXT.lateAckHint}`, { buttons: [{ text: TEXT.done, callback_data: `ack:${d.id}` }] })
+          .then((sent) => this.store.addExpiredCopy(d.id, sent.message_id))
           .catch((err) => log("send_failed", { delivery: d.id, error: String(err) }));
         if (d.chat_id !== this.ownerChatId) await this.notifyOwner(`unconfirmed:${d.id}`, `⚠️ תזכורת לא אושרה אחרי ${LIMITS.maxNags} חזרות: ${d.text}`);
         continue;
@@ -1078,7 +1149,8 @@ export class FamilyBot extends DurableObject<Env> {
       const permanent = err instanceof TelegramError && (err.status === 400 || err.status === 403);
       if (permanent || now - d.due_at > LIMITS.staleAfter) {
         this.store.markFailed(d.id);
-        await this.notifyOwner(`delivery_failed:${d.id}`, `⚠️ תזכורת לא נשלחה (צ'אט ${d.chat_id}): ${d.text}\nאם הבוט הוסר מהקבוצה, צריך לצרף אותו מחדש.`);
+        const title = flat(this.store.chatTitle(d.chat_id) ?? "");
+        await this.notifyOwner(`delivery_failed:${d.id}`, `⚠️ תזכורת לא נשלחה (${title ? `הקבוצה "${title}", ` : ""}צ'אט ${d.chat_id}): ${d.text}\nאם הבוט הוסר מהקבוצה, צריך לצרף אותו מחדש.`);
         return;
       }
       const wait = err instanceof TelegramError && err.retryAfter ? err.retryAfter * 1000 : Math.min(2 ** d.attempts, 30) * MINUTE;
@@ -1111,6 +1183,9 @@ export class FamilyBot extends DurableObject<Env> {
     const id = Number(match[1]);
     const now = Date.now();
     const who = displayName(cq.from);
+    // Read first, with no await in between: was this one already reported as never confirmed?
+    const before = this.store.getDelivery(id);
+    const late = before?.status === "expired" && before.nags_sent >= LIMITS.maxNags;
     const acked = this.store.ackDelivery(id, chatId, who, now);
     if (!acked) {
       const existing = this.store.getDelivery(id);
@@ -1125,6 +1200,10 @@ export class FamilyBot extends DurableObject<Env> {
     const done = `✅ ${acked.text}\nבוצע: ${who}, ${localParts(now, this.tz).time}`;
     for (const messageId of ids) {
       await tg.editMessageText(chatId, messageId, done).catch((err) => log("edit_failed", { delivery: id, error: String(err) }));
+    }
+    // The owner was told it was never confirmed; this is the correction, once.
+    if (late && chatId !== this.ownerChatId) {
+      await this.notifyOwner(`late_ack:${id}`, `התזכורת שלא אושרה סומנה בסוף כבוצעה: ${acked.text.replace(/\s+/g, " ")}\nסימן "${who}" ב‑${localParts(now, this.tz).time}.`);
     }
     await this.scheduleAlarm();
   }

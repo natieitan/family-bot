@@ -222,7 +222,7 @@ describe("the owner in telegram", () => {
   it("is whoever presents the owner code in a private chat, not whoever joins first", async () => {
     const first = await joinedChat();
     await post(message(first, "/chats"));
-    expect(sent(first)[0]!.body.text).toContain("שמורה לבעל הבוט");
+    expect(sent(first)[0]!.body.text).toBe(TEXT.ownerOnly);
 
     const owner = nextChatId++;
     await post(message(owner, `/start ${ADMIN}`));
@@ -393,7 +393,7 @@ describe("answering in telegram", () => {
     tgCalls = [];
     await post(message(chatId, "עוד אחת"));
     expect(modelCalls).toEqual([]);
-    expect(sent(chatId)[0]!.body.text).toContain("מכסת השאלות לשעה");
+    expect(sent(chatId)[0]!.body.text).toBe(TEXT.rateLimited);
   });
 
   it("holds a burst to the hourly limit and to a few waiting questions per chat", async () => {
@@ -417,6 +417,123 @@ describe("answering in telegram", () => {
     await settle();
     expect(modelCalls.length).toBeLessThanOrEqual(LIMITS.pendingPerChat + 1);
     expect(sent(chatId).some((c) => c.body.text.includes("עוד עובד על השאלות הקודמות"))).toBe(true);
+  });
+
+  /** Replaces the bot's wait between two tries, and records how long each would have been. */
+  async function skipWaits(): Promise<number[]> {
+    const waits: number[] = [];
+    await runInDurableObject(bot(), async (instance: FamilyBot) => {
+      (instance as any).pause = async (ms: number) => void waits.push(ms);
+    });
+    return waits;
+  }
+
+  it("sends an answer once more when Telegram asks it to slow down, after the wait asked for", async () => {
+    const chatId = await joinedChat();
+    const waits = await skipWaits();
+    let refusals = 0;
+    tgFail = (method) =>
+      method === "sendMessage" && refusals++ === 0
+        ? Response.json({ ok: false, description: "Too Many Requests", parameters: { retry_after: LIMITS.answerResendMax / 1000 } }, { status: 429 })
+        : undefined;
+    await post(message(chatId, "מתי ההופעה?"));
+    expect(waits).toEqual([LIMITS.answerResendMax]);
+    expect(sent(chatId).map((c) => c.body.text)).toEqual(["ההופעה ב‑21:00.", "ההופעה ב‑21:00."]);
+    // The first of the two was refused, so the person got the answer once, and the model was asked once.
+    expect(refusals).toBe(2);
+    expect(modelCalls).toHaveLength(1);
+  });
+
+  it("does not send again when the bot was removed, the request is wrong, or the wait asked for is too long", async () => {
+    const chatId = await joinedChat();
+    const waits = await skipWaits();
+    const logged = vi.spyOn(console, "log");
+    const refusals: [number, Record<string, unknown>][] = [
+      [403, { ok: false, description: "Forbidden: bot was kicked" }],
+      [400, { ok: false, description: "Bad Request: chat not found" }],
+      [429, { ok: false, description: "Too Many Requests", parameters: { retry_after: LIMITS.answerResendMax / 1000 + 105 } }],
+    ];
+    for (const [status, body] of refusals) {
+      tgCalls = [];
+      logged.mockClear();
+      tgFail = (method) => (method === "sendMessage" ? Response.json(body, { status }) : undefined);
+      await post(message(chatId, "מתי ההופעה?"));
+      expect(sent(chatId), String(status)).toHaveLength(1);
+      expect(logged.mock.calls.map((c) => JSON.parse(String(c[0]))).filter((l) => l.event === "send_failed"), String(status)).toHaveLength(1);
+    }
+    expect(waits).toEqual([]);
+    logged.mockRestore();
+  });
+
+  it("logs both failures when the second send fails too, without the answer, and carries on", async () => {
+    const chatId = await joinedChat();
+    const waits = await skipWaits();
+    const logged = vi.spyOn(console, "log");
+    tgFail = (method) => (method === "sendMessage" ? Response.json({ ok: false, description: "Bad Gateway" }, { status: 502 }) : undefined);
+    await post(message(chatId, "מתי ההופעה?"));
+    expect(waits).toEqual([LIMITS.answerResend]);
+    expect(sent(chatId)).toHaveLength(2);
+    const failures = logged.mock.calls.map((c) => JSON.parse(String(c[0]))).filter((l) => l.event === "send_failed");
+    expect(failures).toHaveLength(2);
+    expect(failures.map((l) => l.chat)).toEqual([chatId, chatId]);
+    expect(failures[0].error).toContain("Bad Gateway");
+    expect(JSON.stringify(failures)).not.toContain("21:00");
+    logged.mockRestore();
+
+    tgFail = undefined;
+    tgCalls = [];
+    await post(message(chatId, "ומתי חוזרים?"));
+    expect(sent(chatId)).toHaveLength(1);
+  });
+
+  it("dates a question by the moment it arrived, also when it is answered after midnight", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(zonedToUtc("2026-12-19", "23:59", TZ) + 50_000);
+    const first = await joinedChat();
+    const second = await joinedChat();
+    // The first question keeps the queue busy until the gate opens; the second waits behind it.
+    const realFetch = globalThis.fetch;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let reached = false;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input instanceof Request ? input.url : input).includes("googleapis")) {
+        reached = true;
+        await gate;
+      }
+      return realFetch(input, init);
+    });
+    const arrive = (update: Record<string, unknown>) =>
+      SELF.fetch(`${ORIGIN}/telegram/webhook`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": "test-webhook-secret" },
+        body: JSON.stringify({ update_id: nextUpdateId++, ...update }),
+      });
+    await arrive(message(first, "מתי ההופעה?"));
+    const working = settle();
+    // Polled, not awaited: a promise settled from inside the bot's own request stalls the next test.
+    while (!reached) await new Promise((resolve) => setTimeout(resolve, 5));
+    await arrive(message(second, "מה התוכנית להיום?"));
+
+    vi.setSystemTime(zonedToUtc("2026-12-20", "00:00", TZ) + 10_000);
+    release();
+    await working;
+    await settle();
+    const late = modelCalls.map((c) => c.body.contents.at(-1).parts[0].text as string).find((t) => t.endsWith("מה התוכנית להיום?"))!;
+    expect(late).toBe("[היום יום שבת 19.12.2026, השעה 23:59] נתי: מה התוכנית להיום?");
+
+    // A question queued before the arrival time was kept is dated when it is answered.
+    modelCalls = [];
+    await runInDurableObject(bot(), async (instance: FamilyBot) => {
+      (instance as any).store.pushInbox(second, { chatId: second, messageId: 1, isGroup: false, sender: "נתי", question: "ומחר?" }, Date.now());
+    });
+    await settle();
+    expect(modelCalls[0]!.body.contents.at(-1).parts[0].text).toBe("[היום יום ראשון 20.12.2026, השעה 00:00] נתי: ומחר?");
+  });
+
+  it("keeps every fixed reply in Hebrew letters only, with no look-alike from another script", () => {
+    expect(Object.values(TEXT).join(" ")).not.toMatch(/[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/);
+    expect(TEXT.ownerOnly).toContain("לשלוח");
   });
 
   it("stops answering at the daily ceiling and tells the owner once", async () => {
@@ -592,6 +709,44 @@ describe("telegram groups", () => {
     await post(message(newId, "/join", asOwner(newId)));
     modelCalls = [];
     await post(message(newId, "ועכשיו?", asOwner(newId)));
+    expect(modelCalls).toEqual([]);
+  });
+
+  it("tells an always group that it reads only written messages, for a recording or a picture and nothing else", async () => {
+    const owner = await ownerChat();
+    const chatId = await joinedChat(group(nextChatId));
+    const from = (id: number, extra: Record<string, unknown> = {}) => ({ ...group(chatId), from: { id, is_bot: false, first_name: "נתי" }, text: undefined, ...extra });
+    const fromBot = { message_id: 1, date: 0, chat: { id: chatId, type: "supergroup" }, from: { id: BOT_ID, is_bot: true, first_name: "Bot" } };
+    const media = [{ voice: { file_id: "v1" } }, { audio: { file_id: "a1" } }, { video_note: { file_id: "n1" } }, { video: { file_id: "m1" } }, { photo: [{ file_id: "p1" }] }];
+
+    // A group that answers only when tagged stays quiet, even when the recording is a reply to the bot.
+    for (const m of media) await post(message(chatId, "", from(owner + 5000, { ...m, reply_to_message: fromBot })));
+    expect(sent(chatId)).toEqual([]);
+
+    await post(message(chatId, "/always", { ...group(chatId), from: { id: owner, is_bot: false, first_name: "נתי" } }));
+    tgCalls = [];
+    for (const m of media) await post(message(chatId, "", from(owner + 5000, m)));
+    expect(sent(chatId).map((c) => c.body.text)).toEqual(media.map(() => TEXT.textOnly));
+    expect(sent(chatId)[0]!.body.reply_parameters).toBeDefined();
+
+    // A sticker, and a service message such as a new group photo, get nothing.
+    tgCalls = [];
+    await post(message(chatId, "", from(owner + 5000, { sticker: { file_id: "s1" } })));
+    await post(message(chatId, "", from(owner + 5000, { new_chat_photo: [{ file_id: "g1" }] })));
+    expect(sent(chatId)).toEqual([]);
+
+    // A stranger's group gets nothing either, whatever is sent there.
+    const strangers = nextChatId++;
+    await post(message(strangers, "", { chat: { id: strangers, type: "supergroup", title: "זרים" }, text: undefined, voice: { file_id: "v2" } }));
+    expect(sent(strangers)).toEqual([]);
+    expect(modelCalls).toEqual([]);
+  });
+
+  it("answers anything unwritten in a private chat with the same line, as before", async () => {
+    const chatId = await joinedChat();
+    await post(message(chatId, "", { text: undefined, voice: { file_id: "v1" } }));
+    await post(message(chatId, "", { text: undefined, sticker: { file_id: "s1" } }));
+    expect(sent(chatId).map((c) => c.body.text)).toEqual([TEXT.textOnly, TEXT.textOnly]);
     expect(modelCalls).toEqual([]);
   });
 
@@ -841,7 +996,7 @@ describe("the browser page", () => {
     });
     const res = await web("/ask", { cookie, json: { question: "מתי?" } });
     expect(res.body.ok).toBe(false);
-    expect(res.body.text).toContain("מכסת השאלות לשעה");
+    expect(res.body.text).toBe(TEXT.rateLimited);
     expect(modelCalls).toEqual([]);
   });
 
@@ -909,6 +1064,13 @@ describe("the browser page", () => {
     const id = (await web("/admin/state", { cookie: owner })).body.documents[0].id;
     await web(`/admin/documents/${id}`, { cookie: owner, method: "PUT", json: { active: false } });
     expect((await web("/documents", { cookie: member })).body.documents).toEqual([]);
+  });
+
+  it("adds nothing to a page answer that talks about a reminder: the page has none", async () => {
+    const cookie = await loadDocument();
+    modelScript = [textReply("אזכיר לכם ב‑8:00.")];
+    const res = await web("/ask", { cookie, json: { question: "תזכיר לנו ב‑8 לתת תרופה" } });
+    expect(res.body).toMatchObject({ ok: true, text: "אזכיר לכם ב‑8:00." });
   });
 
   it("stamps each web answer with the server's time", async () => {
@@ -1005,13 +1167,57 @@ describe("reminders", () => {
     // could word the reminder differently and create it twice, so the turn ends here.
     modelFail = (_model, call) => (call > 1 ? 503 : undefined);
     modelCalls = [];
+    const logged = vi.spyOn(console, "log");
     await post(message(chatId, "תזכיר כל יום ב‑8 תרופה"));
+    // The swallowed failure leaves a trace: which engine, which round, what kind. Nothing of the question.
+    const traces = logged.mock.calls.map((c) => JSON.parse(String(c[0]))).filter((l) => l.event === "round_failed");
+    expect(traces).toEqual([{ event: "round_failed", engine: `gemini:${CHAIN[0]}`, round: 2, error: "busy" }]);
+    logged.mockRestore();
     expect(modelCalls.map((c) => c.model)).toEqual([CHAIN[0], CHAIN[0]]);
     await runInDurableObject(bot(), async (_i: FamilyBot, state) => {
       expect(state.storage.sql.exec("SELECT COUNT(*) AS n FROM reminders WHERE chat_id = ?", chatId).one().n).toBe(1);
     });
     expect(sent(chatId).at(-1)!.body.text).toContain("לא הספקתי לסיים");
     expect(sent(chatId).at(-1)!.body.text).toContain("/reminders");
+    // What was saved is still shown, in the server's words.
+    expect(sent(chatId).at(-1)!.body.text).toMatch(/\n\n✓ נשמרה תזכורת #\d+ · כל יום ב‑08:00 · עם אישור\nתרופה$/);
+  });
+
+  it("ends an answer with a line of its own for each reminder really saved or cancelled, and never keeps it in the conversation", async () => {
+    const chatId = await joinedChat();
+    // Words alone are not a reminder: nothing was saved, so nothing is added.
+    modelScript = [textReply("אזכיר לכם ב‑17:30.")];
+    await post(message(chatId, "תזכיר לנו ב‑17:30 לצאת להופעה"));
+    expect(sent(chatId).at(-1)!.body.text).toBe("אזכיר לכם ב‑17:30.");
+
+    modelScript = [
+      toolCall("create_reminder", { text: "לצאת להופעה", kind: "once", date: "2026-12-19", time: "17:30", needs_ack: true }),
+      textReply("אזכיר ב‑17:30."),
+    ];
+    await post(message(chatId, "תזכיר לנו ב‑17:30 לצאת להופעה"));
+    const saved = sent(chatId).at(-1)!.body.text as string;
+    expect(saved).toMatch(/^אזכיר ב‑17:30\.\n\n✓ נשמרה תזכורת #\d+ · 19\.12\.2026 ב‑17:30 · עם אישור\nלצאת להופעה$/);
+    const id = Number(/#(\d+)/.exec(saved)![1]);
+    // The same row the list shows.
+    await post(message(chatId, "/reminders"));
+    expect(saved.endsWith(sent(chatId).at(-1)!.body.text)).toBe(true);
+
+    modelScript = [toolCall("cancel_reminder", { id }), textReply("בוטל.")];
+    modelCalls = [];
+    await post(message(chatId, "תבטל את התזכורת"));
+    expect(sent(chatId).at(-1)!.body.text).toBe(`בוטל.\n\n✓ בוטלה תזכורת #${id} · 19.12.2026 ב‑17:30 · עם אישור\nלצאת להופעה`);
+    // The model saw its own earlier reply, without the line the server added to it.
+    const seen = JSON.stringify(modelCalls[0]!.body.contents);
+    expect(seen).toContain("אזכיר ב‑17:30.");
+    expect(seen).not.toContain("נשמרה תזכורת");
+
+    modelScript = [textReply("אין תזכורות.")];
+    modelCalls = [];
+    await post(message(chatId, "מה התזכורות?"));
+    expect(TEXT.reminderSaved).toBe("✓ נשמרה תזכורת");
+    expect(JSON.stringify(modelCalls[0]!.body.contents)).toContain("בוטל.");
+    expect(JSON.stringify(modelCalls[0]!.body.contents)).not.toContain("בוטלה תזכורת");
+    expect(TEXT.help).toContain("המספר שלה");
   });
 
   it("stops after the round limit without running the last tool request", async () => {
@@ -1072,6 +1278,131 @@ describe("reminders", () => {
     vi.setSystemTime(due + 10 * LIMITS.nagInterval);
     await bot().tick();
     expect(sent(chatId)).toHaveLength(total);
+  });
+
+  it("takes a line that imitates the server's own out of a model's reply, and out of what the next turn reads", async () => {
+    const chatId = await joinedChat();
+    modelScript = [textReply(`בסדר.\n- ${TEXT.reminderSaved} #3 · כל יום ב‑08:00 · עם אישור\nתרופה\n  • ${TEXT.reminderCancelled} #2`)];
+    await post(message(chatId, "תזכיר כל יום ב‑8 תרופה"));
+    expect(sent(chatId).at(-1)!.body.text).toBe("בסדר.\nתרופה");
+    modelScript = [textReply(`${TEXT.reminderSaved} #3 · כל יום ב‑08:00`)];
+    await post(message(chatId, "נשמר?"));
+    expect(sent(chatId).at(-1)!.body.text).toBe(TEXT.nothingSaid);
+    // The same words behind another check mark, an invisible character or odd spacing are taken out too.
+    const lookalikes = ["✅ נשמרה תזכורת #3", "✔\ufe0f  נשמרה תזכורת #3", "\u200b✓נשמרה תזכורת #3", "1. ✓ נשמ\u200bרה תזכורת #3", "☑ בוטלה\u00a0תזכורת #2"];
+    modelScript = [textReply(`רשמתי.\n${lookalikes.join("\n")}`)];
+    await post(message(chatId, "ועכשיו?"));
+    expect(sent(chatId).at(-1)!.body.text).toBe("רשמתי.");
+    await runInDurableObject(bot(), async (_i: FamilyBot, state) => {
+      expect(state.storage.sql.exec("SELECT COUNT(*) AS n FROM reminders WHERE chat_id = ?", chatId).one().n).toBe(0);
+    });
+    modelScript = [textReply("לא.")];
+    modelCalls = [];
+    await post(message(chatId, "ועכשיו?"));
+    const seen = JSON.stringify(modelCalls[0]!.body.contents);
+    expect(seen).toContain("בסדר.");
+    expect(seen).not.toContain(TEXT.reminderSaved);
+    expect(seen).not.toContain(TEXT.reminderCancelled);
+
+    // The page has no reminders, so nothing there is touched.
+    const cookie = await signIn(JOIN);
+    modelScript = [textReply(`${TEXT.reminderSaved} #3`)];
+    expect((await web("/ask", { cookie, json: { question: "נשמר?" } })).body.text).toBe(`${TEXT.reminderSaved} #3`);
+  });
+
+  it("writes a reminder's text on one line in its receipt, so one receipt cannot look like two", async () => {
+    const chatId = await joinedChat();
+    const text = `ויטמין\n${TEXT.reminderSaved} #99 · כל יום ב‑09:00`;
+    modelScript = [toolCall("create_reminder", { text, kind: "daily", time: "08:00", needs_ack: false }), textReply("בסדר.")];
+    await post(message(chatId, "תזכיר כל יום ב‑8 ויטמין"));
+    const lines = (sent(chatId).at(-1)!.body.text as string).split("\n");
+    expect(lines).toEqual(["בסדר.", "", expect.stringMatching(/^✓ נשמרה תזכורת #\d+ · כל יום ב‑08:00$/), `ויטמין ${TEXT.reminderSaved} #99 · כל יום ב‑09:00`]);
+    const id = Number(/#(\d+)/.exec(lines[2]!)![1]);
+    modelScript = [toolCall("cancel_reminder", { id }), textReply("בוטל.")];
+    await post(message(chatId, "תבטל"));
+    expect((sent(chatId).at(-1)!.body.text as string).split("\n")).toHaveLength(4);
+  });
+
+  /** Lets every repeat go by unconfirmed; returns the ids of all the messages sent for the reminder. */
+  async function runToUnconfirmed(chatId: number): Promise<number[]> {
+    vi.setSystemTime(due);
+    await bot().tick();
+    for (let i = 1; i <= LIMITS.maxNags + 1; i++) {
+      vi.setSystemTime(due + i * LIMITS.nagInterval + i * 1000);
+      await bot().tick();
+    }
+    return runInDurableObject(bot(), async (_i: FamilyBot, state) =>
+      String(state.storage.sql.exec("SELECT message_ids FROM deliveries WHERE chat_id = ?", chatId).one().message_ids).split(",").map(Number));
+  }
+
+  it("takes a late Done on the unconfirmed notice, marks every copy, and corrects the owner once", async () => {
+    const owner = await ownerChat();
+    const chatId = await chatWithReminder(true);
+    const ids = await runToUnconfirmed(chatId);
+    const notice = sent(chatId).at(-1)!.body;
+    expect(notice.text).toBe(`⚠️ לא קיבלתי אישור: לצאת להופעה\n${TEXT.lateAckHint}`);
+    const data = notice.reply_markup.inline_keyboard[0][0].callback_data;
+    expect(data).toBe(sent(chatId)[0]!.body.reply_markup.inline_keyboard[0][0].callback_data);
+    // The original, each repeat, and the notice itself.
+    expect(ids).toHaveLength(LIMITS.maxNags + 2);
+    expect(sent(owner).map((c) => c.body.text)).toEqual([expect.stringContaining("לא אושרה אחרי")]);
+
+    tgCalls = [];
+    vi.setSystemTime(zonedToUtc("2026-12-19", "19:05", TZ));
+    const pressed = { id: "late1", from: { id: 78, is_bot: false, first_name: "יעל\nשורה" }, data, message: { message_id: ids.at(-1), date: 0, chat: { id: chatId, type: "private" } } };
+    await post({ callback_query: pressed });
+    expect(tgCalls.find((c) => c.method === "answerCallbackQuery")!.body.text).toBe(TEXT.ackSaved);
+    const edits = tgCalls.filter((c) => c.method === "editMessageText");
+    expect(edits.map((c) => c.body.message_id).sort()).toEqual([...ids].sort());
+    expect(edits[0]!.body.text).toBe("✅ לצאת להופעה\nבוצע: יעל שורה, 19:05");
+    expect(sent(owner).map((c) => c.body.text)).toEqual(['התזכורת שלא אושרה סומנה בסוף כבוצעה: לצאת להופעה\nסימן "יעל שורה" ב‑19:05.']);
+
+    await post({ callback_query: { ...pressed, id: "late2" } });
+    expect(tgCalls.filter((c) => c.method === "answerCallbackQuery").at(-1)!.body.text).toContain("כבר סומן על ידי יעל שורה");
+    expect(sent(owner)).toHaveLength(1);
+  });
+
+  it("does not write to the owner about a late Done in the owner's own chat, or about one given in time", async () => {
+    const owner = await ownerChat();
+    modelScript = [
+      toolCall("create_reminder", { text: "לצאת להופעה", kind: "once", date: "2026-12-19", time: "17:30", needs_ack: true }),
+      textReply("אזכיר ב‑17:30."),
+    ];
+    await post(message(owner, "תזכיר לי ב‑17:30 לצאת להופעה"));
+    tgCalls = [];
+    const ids = await runToUnconfirmed(owner);
+    const data = sent(owner).at(-1)!.body.reply_markup.inline_keyboard[0][0].callback_data;
+    tgCalls = [];
+    await post({ callback_query: { id: "own1", from: { id: owner, is_bot: false, first_name: "נתי" }, data, message: { message_id: ids[0], date: 0, chat: { id: owner, type: "private" } } } });
+    expect(tgCalls.find((c) => c.method === "answerCallbackQuery")!.body.text).toBe(TEXT.ackSaved);
+    expect(sent(owner)).toEqual([]);
+
+    // Confirmed in time, in someone else's chat: nothing to correct.
+    vi.setSystemTime(start);
+    const chatId = await joinedChat();
+    modelScript = [toolCall("create_reminder", { text: "ויטמין", kind: "once", date: "2026-12-20", time: "08:00", needs_ack: true }), textReply("בסדר.")];
+    await post(message(chatId, "תזכיר מחר ב‑8 ויטמין"));
+    vi.setSystemTime(zonedToUtc("2026-12-20", "08:00", TZ));
+    await bot().tick();
+    const prompt = sent(chatId).at(-1)!.body;
+    tgCalls = [];
+    await post({ callback_query: { id: "intime", from: { id: 78, is_bot: false, first_name: "יעל" }, data: prompt.reply_markup.inline_keyboard[0][0].callback_data, message: { message_id: 1, date: 0, chat: { id: chatId, type: "private" } } } });
+    expect(tgCalls.find((c) => c.method === "answerCallbackQuery")!.body.text).toBe(TEXT.ackSaved);
+    expect(sent(owner)).toEqual([]);
+  });
+
+  it("names the group, by its title on one line, when a reminder could not be sent to it", async () => {
+    const owner = await ownerChat();
+    const chatId = nextChatId++;
+    const inGroup = { chat: { id: chatId, type: "supergroup", title: "סבא\nוסבתא" }, from: { id: owner, is_bot: false, first_name: "נתי" } };
+    await post(message(chatId, "/join", inGroup));
+    modelScript = [toolCall("create_reminder", { text: "ויטמין", kind: "once", date: "2026-12-19", time: "17:30", needs_ack: false }), textReply("בסדר.")];
+    await post(message(chatId, `@${BOT_USERNAME} תזכיר ב‑17:30 ויטמין`, { ...inGroup, entities: [{ type: "mention", offset: 0, length: BOT_USERNAME.length + 1 }] }));
+    tgCalls = [];
+    tgFail = (method, body) => (method === "sendMessage" && body.chat_id === chatId ? Response.json({ ok: false, description: "Forbidden: bot was kicked" }, { status: 403 }) : undefined);
+    vi.setSystemTime(due);
+    await bot().tick();
+    expect(sent(owner).at(-1)!.body.text).toContain(`⚠️ תזכורת לא נשלחה (הקבוצה "סבא וסבתא", צ'אט ${chatId}): ויטמין`);
   });
 
   it("stops repeating once someone presses Done, and marks every copy", async () => {

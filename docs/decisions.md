@@ -532,6 +532,63 @@ from there, and asked to park it as too heavy for now. Notes for when it comes b
 - What it would save: model calls for identical questions, which matter only when an allowance
   is nearly spent. A second provider (D33) already covers that case.
 
+## D37 — Fleet round on the Telegram side (OWNER asked, 2026-12-19)
+The owner asked for a round on Telegram after its first live day. The qa-tester and the
+ux-designer reviewed independently (11 findings, 15 proposals); the reviewer-critic checked each
+claim against the code and ranked them. The owner approved the first group, and it was built.
+Built (fix now):
+- **A reminder that was saved says so in the bot's own words.** A model that writes "I will
+  remind you at 8" without calling the tool looked exactly like a saved reminder. Now the server
+  adds a line for every reminder created or cancelled in the turn, with its number, schedule and
+  "עם אישור", and the help text says a saved reminder shows its number. The line is added when
+  the message is sent and never kept in the conversation the model reads back, so a model cannot
+  learn to imitate it. No attempt is made to catch a false claim from the model's wording. A
+  line of the model's own text whose first words are a receipt's is removed, whatever mark or
+  invisible character comes before them (and it is the cleaned text that is kept as history),
+  and the reminder's text inside a receipt is flattened so one receipt cannot look like two.
+  The same claim in other words, or after other text on the line, still passes: the proof of a
+  reminder is `/reminders`, which is what the help text and both fallback lines point to.
+- **An answer that fails to send is sent once more**, after the wait Telegram asks for or two
+  seconds. Not when Telegram refuses outright (the bot was removed or blocked) and not when it
+  asks for more than fifteen seconds, where sending early would only lengthen the wait.
+- **An unconfirmed reminder is not a dead end.** The "not confirmed" notice carries the Done
+  button and says a late press still counts; when a reminder the owner was alerted about is
+  confirmed late, he is told once, with who pressed and when.
+- **A voice note, video or photo in an "always" group** gets "I read written messages only";
+  stickers, service messages and mention-mode groups stay quiet.
+- **"Today" is the moment the question arrived**, not the moment it was answered, so a question
+  asked just before midnight keeps its day.
+- **Two texts** brought into the bot's voice (the hourly limit, and a command kept for the
+  owner). Also: the README's length for the webhook secret, a group's title in the "reminder
+  not sent" alert, and a log line when a later round of a reminder turn fails.
+Later (correct, waiting): a question in flight when a deploy lands is lost (needs a schema
+change; until then, no push while the family is asking); whether `/revoke <id>` survives a tap
+in the join alert (owner to try); speaking once in a group that was added but not joined, and
+answering a wrong code, both deliberate silences today and the owner's call with the security
+gate; the join text's "reply to this message before I am an administrator" (unverified on real
+Telegram); a reworded repeat of a reminder creating a second one (the receipt now makes it
+visible; matching by schedule would block two medicines at one hour); a batch of small texts;
+a command menu for the owner alone; keys on every answer; one queue for all chats; undo for a
+mistaken Done (touches D20).
+Rejected: asking people to write in the chat that a dose was given (the given-log D19 turned
+down), a rewrite that said a late press records nothing (false), a "private bot" text that
+invented a cause, an interim "still checking" message, treating edited messages or "thanks" in
+an "always" group as faults (by design, D32), dropping "(1/3)" from the repeats.
+Not yet done by anyone: reminders have never run against the real Telegram. Before they are
+trusted the owner runs, in his private chat: a reminder in three minutes with confirmation and
+`/reminders` after it (until each model in the chain has been seen saving one); delivery on
+time and another person pressing Done; one left unconfirmed through the repeats and the alert,
+then pressed late; a daily one, asked again in other words, then cancelled.
+Cost if wrong: a receipt or a second send that misfires adds a line or a repeated message; none
+of the six can remove an answer or a reminder.
+Review record: built by a developer agent from the ranked list; ciso, PASS-WITH-NITS three times
+(the six fixes; then the selective resend and the first receipt filter, which the reviewer
+defeated with 20 of 23 look-alikes; then the wider filter, which removed all the forged lines
+it tried and kept all the ordinary ones). Open nits: the arrival time has no age limit; the
+late-confirmation alert gives an hour without a date; the "written messages only" reply is not
+rate-limited; a turn whose text was wholly filtered but did save a reminder is kept in history
+as "could not phrase an answer".
+
 ## Not done
 - One bot for several families (today: one deployment per family; the single "family" object
   would become one object per family, with per-family codes).
@@ -540,6 +597,7 @@ from there, and asked to park it as too heavy for now. Notes for when it comes b
 - Scanned PDFs (a picture of a page has no text to read; D25).
 - Measuring when the free allowance actually returns after it is used up (D27).
 - Answering a repeated question from a short-lived store (parked by the owner, D36).
+- Keeping a question that is in flight when a deploy lands (D37, first of its "later" list).
 
 ## Open for the owner
 1. **The two codes.** `JOIN_CODE` and `ADMIN_CODE` in the Cloudflare project (README, Deploy).

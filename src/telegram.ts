@@ -29,6 +29,12 @@ export interface TgMessage {
   caption?: string;
   document?: { file_id: string; file_name?: string; mime_type?: string; file_size?: number };
   reply_to_message?: TgMessage;
+  /** Messages the bot cannot read; only their presence matters. */
+  voice?: { file_id: string };
+  audio?: { file_id: string };
+  video_note?: { file_id: string };
+  video?: { file_id: string };
+  photo?: { file_id: string }[];
   /** Set on the service message Telegram posts when a group becomes a supergroup. */
   migrate_to_chat_id?: number;
 }
