@@ -22,6 +22,10 @@ export interface KnowledgeDoc {
 
 /** Model calls per question. The last one gets no tools, so it always ends in words. */
 const MAX_ROUNDS = 4;
+/** Said when a turn that touched the reminders could not be finished. */
+const UNFINISHED = "לא הספקתי לסיים. כדאי לבדוק ב‑‎/reminders מה נשמר.";
+/** A further round is not started with less time than this left of the turn. */
+const MIN_ROUND_MS = 3000;
 /** Room for the model's own reasoning plus a phone-sized answer. */
 const MAX_OUTPUT_TOKENS = 4000;
 
@@ -180,8 +184,18 @@ export async function answer(args: {
   const tools = args.handlers ? TOOLS : [];
   const usage: { input: number; output: number; cached?: number } = { input: 0, output: 0 };
   let text = "";
+  /** True when the turn stopped after a tool had run but before the model could sum up. */
+  let unfinished = false;
 
+  // The time given is for the whole turn, tool rounds included, not for each round on its own.
+  const until = Date.now() + args.timeoutMs;
   for (let round = 1; round <= MAX_ROUNDS; round++) {
+    const left = until - Date.now();
+    // Out of time between rounds: say what there is rather than run past the caller's limit.
+    if (round > 1 && left < MIN_ROUND_MS) {
+      unfinished = true;
+      break;
+    }
     const lastRound = round === MAX_ROUNDS;
     const response = await args.engine.complete({
       system: args.system,
@@ -191,8 +205,17 @@ export async function answer(args: {
         : turns,
       tools: lastRound ? [] : tools,
       maxOutputTokens: MAX_OUTPUT_TOKENS,
-      timeoutMs: args.timeoutMs,
+      timeoutMs: round === 1 ? args.timeoutMs : left,
+    }).catch((err: unknown) => {
+      // Once a tool has run, a reminder may already exist. Failing here would send the question to
+      // the next engine, which could create the same reminder again in other words (D35).
+      if (round > 1) return null;
+      throw err;
     });
+    if (!response) {
+      unfinished = true;
+      break;
+    }
     usage.input += response.usage.input;
     usage.output += response.usage.output;
     if (response.usage.cached) usage.cached = (usage.cached ?? 0) + response.usage.cached;
@@ -208,6 +231,7 @@ export async function answer(args: {
     turns.push({ role: "tool", results: response.calls.map((c) => runTool(args.handlers!, c)) });
   }
 
+  if (unfinished) return { text: `${text ? `${plainText(text)}\n\n` : ""}${UNFINISHED}`, usage };
   if (text) return { text: plainText(text), usage };
   // Only a channel with reminders has anything to check under /reminders.
   const fallback = args.handlers

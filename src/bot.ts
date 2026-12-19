@@ -82,15 +82,17 @@ export const QUICK_QUESTIONS = ["מה התוכנית להיום?", "מתי או�
 export const TEXT = {
   private: "זה בוט פרטי של המשפחה. מצטרפים דרך קישור ההצטרפות שקיבלתם.",
   joined: "מחובר ✓ אפשר לשאול אותי על מה שכתוב במסמכים של המשפחה ולבקש תזכורות. ‎/help להסבר קצר.",
+  // A group is told what Telegram needs before a question can reach the bot at all (D33).
+  joinedGroup: "מחובר ✓ כדי שאראה את השאלות כאן, מי שמנהל את הקבוצה צריך להפוך אותי למנהל בה, וכדאי לכבות לי שם את כל ההרשאות. אחרי זה מתייגים אותי או משיבים להודעה שלי. ‎/help להסבר קצר.",
   alreadyJoined: "הצ'אט הזה כבר מחובר.",
-  owner: "אתם בעלי הבוט: אשלח לכאן התראות על תקלות ועל כל מי שמצטרף.\nשולחים לי כאן קובץ PDF או טקסט כדי להוסיף מסמך.\n‎/docs — המסמכים\n‎/chats — מי מחובר\n‎/revoke — לנתק ולחסום צ'אט\nבקבוצה אפשר לשלוח ‎/always כדי שאענה לכל הודעה בלי תיוג, ו‑‎/mention כדי לחזור לתיוג בלבד",
+  owner: "אתם בעלי הבוט: אשלח לכאן התראות על תקלות ועל כל מי שמצטרף.\nשולחים לי כאן קובץ PDF או טקסט כדי להוסיף מסמך.\n‎/docs — המסמכים\n‎/chats — מי מחובר\n‎/revoke — לנתק ולחסום צ'אט\nכדי לחבר קבוצה, מצרפים אותי אליה ושולחים בה ‎/join\nבקבוצה אפשר לשלוח ‎/always כדי שאענה לכל הודעה בלי תיוג, ו‑‎/mention כדי לחזור לתיוג בלבד",
   help: [
     "אפשר לשאול אותי כל דבר שכתוב במסמכים של המשפחה, למשל: מתי אוספים היום? מה החוג מחר ומה להביא? איך עושים את שגרת הערב?",
     "אפשר גם לבקש תזכורת: תזכיר לנו מחר ב‑17:30 לצאת. או: תזכיר כל יום ב‑8:00 לתת תרופה, עם אישור.",
     "",
     "‎/reminders — התזכורות הפעילות",
     "‎/forget — למחוק את היסטוריית השיחה שלי בצ'אט הזה",
-    "בקבוצה מתייגים אותי או משיבים להודעה שלי. כדי שאראה תיוגים, מי שמנהל את הקבוצה צריך להפוך אותי למנהל בה.",
+    "בקבוצה מתייגים אותי או משיבים להודעה שלי. כדי שאראה תיוגים, מי שמנהל את הקבוצה צריך להפוך אותי למנהל בה, וכדאי לכבות לי שם את כל ההרשאות.",
     "אני עונה תוך כמה שניות עד דקה.",
   ].join("\n"),
   noReminders: "אין תזכורות פעילות.",
@@ -553,7 +555,9 @@ export class FamilyBot extends DurableObject<Env> {
     // A chat the owner revoked stays out, even with the code. Wrong guesses get no reply.
     if (!asOwner && this.store.isBanned(chatId)) return;
     if (!this.store.mayTryJoin(chatId, now, LIMITS.joinAttemptsPerChatHour)) return;
-    if (!asOwner && (!codes || !code || !(await secretsEqual(code, codes.join)))) {
+    // The owner connects a group by sending /join there, so the family code is never written in a group (D35).
+    const byOwner = !isPrivate && !code && msg.from?.id !== undefined && msg.from.id === this.ownerChatId;
+    if (!asOwner && !byOwner && (!codes || !code || !(await secretsEqual(code, codes.join)))) {
       this.store.recordJoinFailure(chatId, now);
       log("join_rejected", { chat: chatId });
       if (this.store.joinAttemptsSince(now - DAY) >= LIMITS.joinAttemptsAlert) {
@@ -576,7 +580,7 @@ export class FamilyBot extends DurableObject<Env> {
       }
       return void (await reply(`${TEXT.joined}\n\n${TEXT.owner}`, this.quickKeys(msg)));
     }
-    await reply(TEXT.joined, this.quickKeys(msg));
+    await reply(isPrivate ? TEXT.joined : TEXT.joinedGroup, this.quickKeys(msg));
     const owner = this.ownerChatId;
     if (owner !== undefined && owner !== chatId) {
       // Names and titles are chosen by the other side: flatten them so they cannot fake extra lines here.

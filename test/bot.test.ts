@@ -549,6 +549,52 @@ describe("telegram groups", () => {
     expect(modelCalls).toHaveLength(1);
   });
 
+  it("lets the owner connect a group with a bare /join, and nobody else (D35)", async () => {
+    const owner = await ownerChat();
+    const chatId = nextChatId++;
+    const from = (id: number) => ({ ...group(chatId), from: { id, is_bot: false, first_name: "נתי" } });
+    await post(message(chatId, "/join", from(owner + 5000)));
+    expect(sent(chatId)).toEqual([]);
+    await post(message(chatId, "/join", from(owner)));
+    expect(sent(chatId).at(-1)!.body.text).toBe(TEXT.joinedGroup);
+    expect(sent(owner).at(-1)!.body.text).toContain("הקבוצה");
+    // A bare /start joins nothing, and a group the owner revoked stays out until /allow.
+    const quiet = nextChatId++;
+    await post(message(quiet, "/start", { chat: { id: quiet, type: "supergroup", title: "אחרת" }, from: { id: owner, is_bot: false, first_name: "נתי" } }));
+    await post(message(quiet, "מתי ההופעה?", { chat: { id: quiet, type: "supergroup", title: "אחרת" }, from: { id: owner, is_bot: false, first_name: "נתי" } }));
+    expect(modelCalls).toEqual([]);
+    await post(message(owner, `/revoke ${chatId}`, { from: { id: owner, is_bot: false, first_name: "נתי" } }));
+    tgCalls = [];
+    await post(message(chatId, "/join", from(owner)));
+    expect(sent(chatId)).toEqual([]);
+    // A private chat still needs the code, the owner's own included.
+    const other = nextChatId++;
+    await post(message(other, "/join", { from: { id: owner, is_bot: false, first_name: "נתי" } }));
+    expect(sent(other)).toEqual([]);
+  });
+
+  it("keeps the always switch when the group gets a new id, drops it on revoke, and never names the model in a group", async () => {
+    const owner = await ownerChat();
+    const chatId = await joinedChat(group(nextChatId));
+    const asOwner = (id: number) => ({ chat: { id, type: "supergroup", title: "משפחה" }, from: { id: owner, is_bot: false, first_name: "נתי" } });
+    await post(message(chatId, "/always", asOwner(chatId)));
+    await post(message(chatId, "מתי ההופעה?", asOwner(chatId)));
+    expect(sent(chatId).at(-1)!.body.text).toBe("ההופעה ב‑21:00.");
+
+    const newId = nextChatId++;
+    await post({ message: { message_id: 1, date: 0, chat: { id: chatId, type: "group" }, migrate_to_chat_id: newId } });
+    modelCalls = [];
+    await post(message(newId, "ומתי חוזרים?", asOwner(newId)));
+    expect(modelCalls).toHaveLength(1);
+
+    await post(message(owner, `/revoke ${newId}`, { from: { id: owner, is_bot: false, first_name: "נתי" } }));
+    await post(message(owner, `/allow ${newId}`, { from: { id: owner, is_bot: false, first_name: "נתי" } }));
+    await post(message(newId, "/join", asOwner(newId)));
+    modelCalls = [];
+    await post(message(newId, "ועכשיו?", asOwner(newId)));
+    expect(modelCalls).toEqual([]);
+  });
+
   it("ignores a command addressed to a different bot", async () => {
     const chatId = await joinedChat(group(nextChatId));
     await post(message(chatId, "/help@some_other_bot", group(chatId)));
@@ -952,30 +998,20 @@ describe("reminders", () => {
     });
   });
 
-  it("says the reminder was kept when every engine fails right after creating it", async () => {
+  it("says to check the reminders when the engine fails right after creating one, and asks no other engine (D35)", async () => {
     const chatId = await joinedChat();
     modelScript = [toolCall("create_reminder", { text: "תרופה", kind: "daily", time: "08:00", needs_ack: true })];
+    // The engine creates the reminder and then fails. A second engine starting the question over
+    // could word the reminder differently and create it twice, so the turn ends here.
     modelFail = (_model, call) => (call > 1 ? 503 : undefined);
+    modelCalls = [];
     await post(message(chatId, "תזכיר כל יום ב‑8 תרופה"));
-    expect(sent(chatId).at(-1)!.body.text).toContain("שינויים בתזכורות נשמרו");
-  });
-
-  it("does not double a reminder when a second engine redoes the question", async () => {
-    const chatId = await joinedChat();
-    modelScript = [toolCall("create_reminder", { text: "תרופה", kind: "daily", time: "08:00", needs_ack: true })];
-    // The first engine creates the reminder and then fails; the second starts the question over.
-    modelFail = (model, call) => (model === CHAIN[0] && call === 2 ? 503 : undefined);
-    let n = 0;
-    const realFetch = globalThis.fetch;
-    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
-      if (String(input instanceof Request ? input.url : input).includes("googleapis") && ++n === 4) modelScript = [textReply("התזכורת כבר קיימת, כל יום ב‑8:00.")];
-      return realFetch(input, init);
-    });
-    await post(message(chatId, "תזכיר כל יום ב‑8 תרופה"));
+    expect(modelCalls.map((c) => c.model)).toEqual([CHAIN[0], CHAIN[0]]);
     await runInDurableObject(bot(), async (_i: FamilyBot, state) => {
       expect(state.storage.sql.exec("SELECT COUNT(*) AS n FROM reminders WHERE chat_id = ?", chatId).one().n).toBe(1);
     });
-    expect(sent(chatId).at(-1)!.body.text).toContain("כבר קיימת");
+    expect(sent(chatId).at(-1)!.body.text).toContain("לא הספקתי לסיים");
+    expect(sent(chatId).at(-1)!.body.text).toContain("/reminders");
   });
 
   it("stops after the round limit without running the last tool request", async () => {

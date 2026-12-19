@@ -88,9 +88,11 @@ into text there. The page's own PDF reading uses no model and does not change. R
    `TELEGRAM_BOT_TOKEN=… TELEGRAM_WEBHOOK_SECRET=… WORKER_URL=https://<address> node scripts/telegram-setup.mjs`
 3. Owner: open `https://t.me/<bot>?start=<ADMIN_CODE>` and press Start. Alerts arrive in this chat,
    and a PDF or text file sent here is added as a document.
-4. Family group: open `https://t.me/<bot>?startgroup=<JOIN_CODE>` and pick the group. If a
-   `/start@<bot> <code>` message stays visible in the group, delete it. Then in BotFather:
-   `/setjoingroups` → Disable, so nobody can add the bot to other groups.
+4. Family group: add the bot to the group and send `/join` there yourself; from the owner it
+   needs no code, so the family code is never written in a group (D35). The link
+   `https://t.me/<bot>?startgroup=<JOIN_CODE>` also works; if a `/start@<bot> <code>` message
+   stays visible in the group, delete it. Then in BotFather: `/setjoingroups` → Disable, so
+   nobody can add the bot to other groups.
    Make the bot an administrator of the group, with every permission switched off (it uses none):
    Telegram passes an ordinary bot only commands and replies to its own messages, so without this
    it never sees a question, even one that mentions it (seen live, D33). In a group the bot then

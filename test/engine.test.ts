@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ChainExhausted, EngineError, GeminiEngine, parseChain, WorkersAiEngine, type WorkersAiBinding } from "../src/engine";
+import { ChainExhausted, EngineError, GeminiEngine, parseChain, withFallback, WorkersAiEngine, type Engine, type WorkersAiBinding } from "../src/engine";
 
 const TOOL = { name: "create_reminder", description: "x", parameters: { type: "object", properties: {} } };
 const base = { system: "sys", tools: [], maxOutputTokens: 100, timeoutMs: 1000 };
@@ -153,5 +153,55 @@ describe("GeminiEngine", () => {
     expect((await ask("gemini-3.5-flash-lite")).thinkingConfig).toEqual({ thinkingBudget: 1024 });
     expect((await ask("gemini-3.1-flash-lite")).thinkingConfig).toEqual({ thinkingBudget: 1024 });
     expect((await ask("gemini-3.8-flash")).thinkingConfig).toBeUndefined();
+  });
+});
+
+describe("withFallback", () => {
+  /** An engine that fails with the scripted kinds in turn, then answers. `spent` marks a used-up allowance. */
+  function scripted(id: string, ...script: (EngineError["kind"] | "spent")[]) {
+    const engine = { id, weak: false, readsFiles: false, turns: 0, complete: async () => { throw new Error("unused"); } };
+    const run = async () => {
+      const step = script[engine.turns++];
+      if (!step) return id;
+      throw step === "spent" ? new EngineError(id, "quota", 429, true) : new EngineError(id, step, 503);
+    };
+    return { engine: engine as Engine & { turns: number }, run };
+  }
+  const chain = (...parts: ReturnType<typeof scripted>[]) => {
+    const runs = new Map(parts.map((p) => [p.engine as Engine, p.run]));
+    return { engines: parts.map((p) => p.engine), task: (e: Engine) => runs.get(e)!() };
+  };
+  const failure = async (promise: Promise<unknown>) => {
+    try {
+      await promise;
+    } catch (err) {
+      return err as ChainExhausted;
+    }
+    throw new Error("no error");
+  };
+
+  it("gives a busy engine one more turn, and no other kind", async () => {
+    const a = scripted("a", "timeout", "timeout");
+    const b = scripted("b", "busy");
+    const { engines, task } = chain(a, b);
+    const { value } = await withFallback(engines, Date.now() + 60_000, 1000, task, 0);
+    expect(value).toBe("b");
+    expect([a.engine.turns, b.engine.turns]).toEqual([1, 2]);
+  });
+
+  it("reports each engine's latest failure, so a retry can change what people are told", async () => {
+    const spentLater = chain(scripted("a", "spent"), scripted("b", "busy", "spent"));
+    expect((await failure(withFallback(spentLater.engines, Date.now() + 60_000, 1000, spentLater.task, 0))).allowanceSpent).toBe(true);
+    const brokenLater = chain(scripted("a", "busy", "bad_request"), scripted("b", "busy", "busy"));
+    const err = await failure(withFallback(brokenLater.engines, Date.now() + 60_000, 1000, brokenLater.task, 0));
+    expect(err.failures.map((f) => f.kind)).toEqual(["bad_request", "busy"]);
+    expect(err.needsOwner).toBe(true);
+  });
+
+  it("skips the second turn when the wait would leave too little time", async () => {
+    const a = scripted("a", "busy");
+    const { engines, task } = chain(a);
+    await failure(withFallback(engines, Date.now() + 4000, 1000, task, 2000));
+    expect(a.engine.turns).toBe(1);
   });
 });

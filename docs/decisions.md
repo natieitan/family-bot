@@ -488,6 +488,50 @@ Review record: ciso, PASS-WITH-NITS: the name can reach only the owner's private
 texts carry none, the stored conversation is unchanged. Open nits: a test for the owner asking
 inside a group, and comments that still point at D29.
 
+## D35 — After the first Telegram day: fixes to joining, texts and reminder turns (OWNER, 2026-12-19)
+The owner approved the list. Built:
+- **The owner connects a group with a bare `/join`.** That morning he had to write the family
+  code in the group. Now `/join` with no code, sent in a group by the owner (recognised as in
+  D32), joins it. Everyone else, and every private chat, still needs the code; a revoked group
+  still stays out until `/allow`.
+- **A group is told what Telegram needs.** The join confirmation in a group says to make the
+  bot an administrator with the permissions off before anything else, and the help text says
+  "permissions off" too (D33's open nit).
+- **The time given for an answer covers the whole turn.** Each tool round used to get the full
+  attempt time, so a reminder request on a slow model could outlast the limit several times
+  over. Now a round gets what is left, and no further round starts with under three seconds.
+  If that cuts a turn short the person gets the text so far, or the usual "could not phrase an
+  answer, check /reminders" line.
+- **A reminder is not created twice by a second model.** Found by the reviewer of this change:
+  if a model failed after it had already created a reminder, the question went to the next
+  model, which could create the same reminder in other words (the duplicate check compares the
+  text). Now, once a tool has run, a failure or a cut ends the turn with what the model said so
+  far and "I did not manage to finish, check /reminders"; no other model is asked.
+- **Tests the reviewers asked for:** the "always" switch after a group changes id and after a
+  revoke, no model name when the owner asks inside a group, the retry's edge cases (latest
+  failure wins, a timeout is not retried, the wait is skipped near the deadline).
+Cost if wrong: after a failure mid-turn the person has to look at /reminders and perhaps ask
+again, where before a second model might have finished the job; a reminder created but not
+confirmed in words is the price of never creating two.
+Review record: ciso, PASS-WITH-NITS twice: only the owner passes the bare `/join`, a revoked
+group stays out, and after the reviewer's own finding was fixed a question can no longer reach
+a second model once a tool has run. Open nits, for the next change: a later-round failure is
+not logged; the third bullet above predates the fourth (a cut turn always gets the "did not
+finish" line); a bare `/join` may not be delivered before the bot is an administrator, where
+`/join@<bot>` would be; the "did not finish" line lives outside TEXT.
+
+## D36 — Parked: answering a repeated question from a short-lived store (OWNER, 2026-12-19)
+The owner raised keeping answers for half an hour to an hour and serving the same question
+from there, and asked to park it as too heavy for now. Notes for when it comes back:
+- No new service is needed. The bot's own SQLite (the Durable Object) can hold it; neither a
+  separate database nor a key-value store would add anything at this size.
+- The fleet round of 18.12 rejected cached answers (D19), for reasons that still stand and
+  would have to be designed around: an answer depends on the clock ("today", "tonight"), on
+  the documents as they were, on who asks and on the conversation before it; and a wrong
+  answer about a dose or a pickup would be repeated to everyone instead of once.
+- What it would save: model calls for identical questions, which matter only when an allowance
+  is nearly spent. A second provider (D33) already covers that case.
+
 ## Not done
 - One bot for several families (today: one deployment per family; the single "family" object
   would become one object per family, with per-family codes).
@@ -495,6 +539,7 @@ inside a group, and comments that still point at D29.
 - An escalation chat for unconfirmed medicine reminders.
 - Scanned PDFs (a picture of a page has no text to read; D25).
 - Measuring when the free allowance actually returns after it is used up (D27).
+- Answering a repeated question from a short-lived store (parked by the owner, D36).
 
 ## Open for the owner
 1. **The two codes.** `JOIN_CODE` and `ADMIN_CODE` in the Cloudflare project (README, Deploy).
