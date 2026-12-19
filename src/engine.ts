@@ -53,6 +53,9 @@ export interface Completion {
   raw: unknown;
 }
 
+/** The pause before the busy engines of a chain are asked a second time. */
+const BUSY_RETRY_WAIT = 2000;
+
 export type EngineErrorKind = "quota" | "busy" | "timeout" | "auth" | "bad_request" | "other";
 
 export class EngineError extends Error {
@@ -437,18 +440,31 @@ export async function withFallback<T>(
   deadline: number,
   perAttemptMs: number,
   task: (engine: Engine, timeoutMs: number) => Promise<T>,
+  /** How long to wait before asking the merely busy engines once more. */
+  retryWaitMs = BUSY_RETRY_WAIT,
 ): Promise<{ value: T; engine: Engine }> {
-  const failures: EngineError[] = [];
-  for (const engine of engines) {
-    const left = deadline - Date.now();
-    if (left < 3000) break;
-    try {
-      return { value: await task(engine, Math.min(perAttemptMs, left)), engine };
-    } catch (err) {
-      if (!(err instanceof EngineError)) throw err;
-      failures.push(err);
-      log("engine_failed", { engine: err.engine, kind: err.kind, status: err.status });
+  // The latest failure of each engine, in chain order.
+  const failures = new Map<Engine, EngineError>();
+  let round = engines;
+  for (let pass = 0; pass < 2 && round.length; pass++) {
+    for (const engine of round) {
+      const left = deadline - Date.now();
+      if (left < 3000) break;
+      try {
+        return { value: await task(engine, Math.min(perAttemptMs, left)), engine };
+      } catch (err) {
+        if (!(err instanceof EngineError)) throw err;
+        failures.set(engine, err);
+        log("engine_failed", { engine: err.engine, kind: err.kind, status: err.status });
+      }
+    }
+    // "Busy" passes in seconds (seen live: a provider's "high demand" refusal, D33), so those
+    // engines get one more turn. A spent allowance, a refused key or a timeout would not change.
+    round = engines.filter((e) => failures.get(e)?.kind === "busy");
+    if (pass === 0 && round.length) {
+      if (deadline - Date.now() < retryWaitMs + 3000) break;
+      await new Promise((resolve) => setTimeout(resolve, retryWaitMs));
     }
   }
-  throw new ChainExhausted(failures, engines.length);
+  throw new ChainExhausted(engines.flatMap((e) => failures.get(e) ?? []), engines.length);
 }

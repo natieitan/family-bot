@@ -335,7 +335,8 @@ each, 3.5 Flash-Lite refused twice (fine on the next try) and 3.1 never.
 Decided, unmarked:
 - Gemma 4 26B on Cloudflare stays first.
 - `gemini:gemini-3.5-flash-lite` is second, unmarked, and the engine always sends it the thinking
-  budget. It is the only fallback that does not draw on Cloudflare's daily allowance. It does
+  budget. It is the only fallback that does not draw on Cloudflare's daily allowance (a second
+  was added in D33). It does
   nothing until the owner adds a `GEMINI_API_KEY` secret (Google AI Studio, no payment method);
   his ruling in D21 covers sending these documents there.
 - GPT-OSS 120B stays last and keeps its mark: ten clean answers do not clear D20's wrong carer,
@@ -440,6 +441,41 @@ Review record: ciso, PASS-WITH-NITS, then PASS after the notes on administrator 
 the anonymous administrator and wording were taken: only the owner can switch the mode, an
 unjoined or revoked group cannot, and the limits are unchanged. Left: tests for the switch
 following a migration and being removed on revoke.
+
+## D33 — First live day on Telegram: what was seen, and a second Google model (2026-12-19)
+Seen in the logs when the owner connected the family group:
+- A group must be joined with the code like any chat; adding the bot as a member is not enough
+  (as designed; the owner hit it).
+- Telegram did not deliver a message that mentions the bot while it was an ordinary member:
+  nothing reached the webhook until the bot was made an administrator. The tests fake Telegram
+  and did not show this. The README now puts "make it an administrator, permissions off" first.
+- Making it an administrator turned the group into a supergroup with a new id; the bot followed
+  it, `/always` worked, and the first question was answered by Gemini 3.5 Flash-Lite in 2.2 s.
+- The next question, a minute later, got "busy": Cloudflare's models were still out of
+  allowance (D27) and Google answered 503 "high demand" for that model.
+Decided: `gemini:gemini-3.1-flash-lite` is added to the answering chain after 3.5 Flash-Lite. It
+scored 34 of 34 with the thinking budget in D26's test, the engine sends that budget to any
+"flash-lite" model, and D21 and D28 already cover Google. Whether the two models share one
+"high demand" state is not known; a second model is the cheapest thing to try.
+Also decided, after the same refusal came again three minutes later while a direct check found
+both models answering: an engine that says "busy" gets one more turn. When the whole chain has
+failed, the bot waits two seconds and asks the busy engines once more, in order; an engine out
+of allowance, with a refused key or timed out is not asked again.
+The bot's help text now says that tagging works in a group only once the bot is an
+administrator there. As an administrator it is sent every message of that group, in mention
+mode too; a message that is not addressed to it is dropped at once: nothing is stored, logged
+or sent to a model.
+Cost if wrong: up to one more refused call per engine and two seconds before the "busy"
+message. If Gemma times out and both Google models hang instead of refusing, the person waits
+the full time limit and the last-resort model gets no turn. The 3.1 model's free quota is now
+shared between answers and the last entry of the PDF chain. If Google retires the 3.1 name,
+an exhausted chain says "unavailable" and alerts the owner instead of saying "busy".
+Review record: ciso, PASS-WITH-NITS twice (the chain, then the whole unit with the retry, driven
+through 17 scripted cases): only busy engines get a second turn, the deadline holds, usage is
+counted once. Open nits: the help line does not say "permissions off"; the retry also applies
+to the PDF chain, so a document goes once more to an engine that said busy; unit tests for the
+wait being skipped near the deadline and for the latest failure winning; the two-second wait
+lives in the engine file and not in LIMITS.
 
 ## Not done
 - One bot for several families (today: one deployment per family; the single "family" object

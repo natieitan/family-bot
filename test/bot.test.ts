@@ -317,6 +317,15 @@ describe("answering in telegram", () => {
     expect(sent(chatId)[0]!.body.text).toBe("ההופעה ב‑21:00.");
   });
 
+  it("asks a busy engine once more before giving up, and not one that is out of quota", async () => {
+    const chatId = await joinedChat();
+    // The first engine is out of quota for good; the others are busy on their first turn only.
+    modelFail = (model, call) => (model === CHAIN[0] ? 429 : call <= CHAIN.length ? 503 : undefined);
+    await post(message(chatId, "מתי ההופעה?"));
+    expect(modelCalls.map((c) => c.model)).toEqual([...CHAIN, CHAIN[1]]);
+    expect(sent(chatId)[0]!.body.text).toBe("ההופעה ב‑21:00.");
+  });
+
   it("marks an answer that only the last-resort engine could give", async () => {
     const chatId = await joinedChat();
     modelFail = (model) => (model === CHAIN[3] ? undefined : 503);
@@ -329,7 +338,8 @@ describe("answering in telegram", () => {
     const chatId = await joinedChat();
     modelFail = () => 503;
     await post(message(chatId, "מתי ההופעה?"));
-    expect(modelCalls).toHaveLength(CHAIN.length);
+    // Every busy engine is asked once more after a short wait before the bot gives up (D33).
+    expect(modelCalls.map((c) => c.model)).toEqual([...CHAIN, ...CHAIN]);
     expect(sent(chatId).at(-1)!.body.text).toContain("עמוס כרגע");
 
     modelFail = undefined;
