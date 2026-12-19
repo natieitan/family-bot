@@ -310,14 +310,14 @@ function waitingCount() {
 // "Install the app" (add to the home screen). Chrome and its relatives hand over an install prompt to show on a tap;
 // an iPhone has no such prompt, so there the same button explains the two taps in Safari.
 // Nothing is offered once the page already runs from the home screen, or after "not now".
-const install = { prompt: null, node: el("div", { class: "install", hidden: true }), hint: false };
+const install = { prompt: null, node: el("div", { class: "install", hidden: true }), hint: false, declined: false };
 const INSTALL_KEY = "fb_install";
 
 function installMode() {
   const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
-  let declined = false;
+  let declined = install.declined;
   try {
-    declined = localStorage.getItem(INSTALL_KEY) === "no";
+    declined ||= localStorage.getItem(INSTALL_KEY) === "no";
   } catch {
     // storage is closed: offer it, the person can ignore it
   }
@@ -351,6 +351,7 @@ function syncInstall() {
       syncInstall();
     } }),
     el("button", { class: "quiet", type: "button", text: "לא עכשיו", onclick: () => {
+      install.declined = true;
       try {
         localStorage.setItem(INSTALL_KEY, "no");
       } catch {
@@ -360,7 +361,7 @@ function syncInstall() {
     } }),
   );
   if (mode === "apple" && install.hint) {
-    install.node.append(el("p", { text: "בדפדפן Safari: לוחצים על כפתור השיתוף (ריבוע עם חץ למעלה), ואז על ״הוסף למסך הבית״." }));
+    install.node.append(el("p", { text: "ב‑Safari לוחצים על כפתור השיתוף (ריבוע עם חץ למעלה), ואז על ״הוסף למסך הבית״." }));
   }
 }
 

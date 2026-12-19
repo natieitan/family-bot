@@ -306,7 +306,7 @@ async function main() {
   await page.evaluate(() => localStorage.removeItem("fb_install"));
 
   // An iPhone has no install prompt: the same button explains the two taps instead.
-  const phone = await browser.newContext({ viewport: { width: 390, height: 800 }, userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1" });
+  const phone = await browser.newContext({ viewport: { width: 320, height: 700 }, userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1" });
   const iphone = await phone.newPage();
   iphone.on("pageerror", (e) => errors.push(String(e)));
   fake(iphone);

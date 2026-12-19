@@ -400,8 +400,14 @@ sentence on the two taps in Safari. The bar is not shown when the page already r
 home screen, after "not now" (remembered on the device), or in a browser that offers neither.
 No service worker was added (still "not done", D24): the page needs the network to answer
 anyway. Known limit: on an iPhone the installed page keeps its own sign-in, apart from
-Safari's, so the person signs in once more there. Cost if wrong: a bar that can be dismissed.
-Review record: REVIEW_RECORD
+Safari's, and the icon opens at the sign-in screen with nothing filled in (the join code is
+removed from the address on purpose, so it never ends up inside an icon). A carer who came by
+a link therefore needs the link again, or the code itself, once after installing. Cost if
+wrong: a bar that can be dismissed.
+Review record: ciso, PASS-WITH-NITS twice (before and after the owner's rename of the button
+and three nits taken): fixed texts only, drawn as text; storage fails safe; the join code
+cannot end up inside an icon. One nit stands as a correction to the paragraph above: on an
+iPhone the link alone opens Safari and not the icon, so the carer needs the code itself.
 
 ## Not done
 - One bot for several families (today: one deployment per family; the single "family" object
