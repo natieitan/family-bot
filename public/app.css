@@ -85,6 +85,8 @@ noscript { display: block; padding: 2rem 1rem; text-align: center; }
 [hidden] { display: none !important; }
 .msg .at { display: block; margin-top: .25rem; font-size: .8rem; color: var(--soft); font-style: normal; direction: ltr; text-align: end; }
 .msg .by { font-size: .75rem; color: var(--soft); direction: ltr; text-align: end; overflow-wrap: anywhere; }
+.install { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; padding: .5rem 1rem; border-bottom: 1px solid var(--line); font-size: .92rem; }
+.install p { flex-basis: 100%; margin: 0; color: var(--soft); }
 .msg .again { display: block; margin-top: .5rem; min-height: 2.6rem; padding: .3rem .9rem; border-radius: 999px; border: 1px solid var(--warn); background: transparent; color: var(--warn); font: inherit; }
 .empty { white-space: pre-line; }
 .flash { position: fixed; inset-inline: 1rem; top: 1rem; z-index: 10; padding: .7rem 1rem; border-radius: 12px; background: var(--ink); color: var(--ground); text-align: center; }

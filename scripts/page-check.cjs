@@ -283,6 +283,40 @@ async function main() {
   await box().fill("שורה\nשורה\nשורה\nשורה");
   check("the question box grows with the text", (await box().evaluate((e) => e.clientHeight)) > 70);
 
+  // --- add to home screen ---
+  await page.setViewportSize({ width: 390, height: 800 });
+  const fire = () => page.evaluate(() => {
+    const e = new Event("beforeinstallprompt", { cancelable: true });
+    e.prompt = async () => { window.prompted = (window.prompted || 0) + 1; };
+    e.userChoice = Promise.resolve({ outcome: "dismissed" });
+    dispatchEvent(e);
+    return e.defaultPrevented;
+  });
+  const bar = page.locator(".install");
+  check("the browser's own install banner is held back and the page offers a button", (await fire()) === true && (await bar.getByRole("button", { name: "להתקין את האפליקציה" }).count()) === 1);
+  await bar.getByRole("button", { name: "להתקין את האפליקציה" }).click();
+  await page.waitForTimeout(100);
+  check("the button shows the browser's prompt once and then goes away", (await page.evaluate(() => window.prompted)) === 1 && !(await bar.isVisible()));
+  await fire();
+  await bar.getByRole("button", { name: "לא עכשיו" }).click();
+  await page.reload();
+  await page.waitForSelector("textarea");
+  await fire();
+  check("not now is remembered after a refresh", !(await bar.isVisible()));
+  await page.evaluate(() => localStorage.removeItem("fb_install"));
+
+  // An iPhone has no install prompt: the same button explains the two taps instead.
+  const phone = await browser.newContext({ viewport: { width: 390, height: 800 }, userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1" });
+  const iphone = await phone.newPage();
+  iphone.on("pageerror", (e) => errors.push(String(e)));
+  fake(iphone);
+  await iphone.goto(base);
+  await iphone.waitForSelector("textarea");
+  await iphone.locator(".install").getByRole("button", { name: "להתקין את האפליקציה" }).click();
+  check("on an iPhone the button explains how", (await iphone.locator(".install p").innerText()).includes("הוסף למסך הבית"));
+  check("the install bar does not widen the page", await iphone.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  await phone.close();
+
   check("no script errors on the page", errors.length === 0, errors.join(" | "));
   await browser.close();
   server.close();

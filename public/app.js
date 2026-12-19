@@ -307,6 +307,74 @@ function waitingCount() {
   return state.messages.filter((m) => m.wait).length;
 }
 
+// "Install the app" (add to the home screen). Chrome and its relatives hand over an install prompt to show on a tap;
+// an iPhone has no such prompt, so there the same button explains the two taps in Safari.
+// Nothing is offered once the page already runs from the home screen, or after "not now".
+const install = { prompt: null, node: el("div", { class: "install", hidden: true }), hint: false };
+const INSTALL_KEY = "fb_install";
+
+function installMode() {
+  const standalone = matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  let declined = false;
+  try {
+    declined = localStorage.getItem(INSTALL_KEY) === "no";
+  } catch {
+    // storage is closed: offer it, the person can ignore it
+  }
+  if (standalone || declined) return null;
+  if (install.prompt) return "prompt";
+  const ua = navigator.userAgent;
+  // An iPad says it is a Mac; the touch screen tells them apart.
+  const apple = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+  return apple ? "apple" : null;
+}
+
+function syncInstall() {
+  const mode = installMode();
+  install.node.hidden = !mode;
+  if (!mode) return install.node.replaceChildren();
+  install.node.replaceChildren(
+    el("button", { type: "button", text: "להתקין את האפליקציה", onclick: async () => {
+      if (mode === "apple") {
+        install.hint = !install.hint;
+        return syncInstall();
+      }
+      const prompt = install.prompt;
+      // A prompt can be shown once; the browser sends a new one if the person backs out.
+      install.prompt = null;
+      try {
+        await prompt.prompt();
+        await prompt.userChoice;
+      } catch {
+        // the browser refused to show it; the button simply goes away
+      }
+      syncInstall();
+    } }),
+    el("button", { class: "quiet", type: "button", text: "לא עכשיו", onclick: () => {
+      try {
+        localStorage.setItem(INSTALL_KEY, "no");
+      } catch {
+        // without storage it is hidden until the next visit only
+      }
+      install.node.hidden = true;
+    } }),
+  );
+  if (mode === "apple" && install.hint) {
+    install.node.append(el("p", { text: "בדפדפן Safari: לוחצים על כפתור השיתוף (ריבוע עם חץ למעלה), ואז על ״הוסף למסך הבית״." }));
+  }
+}
+
+addEventListener("beforeinstallprompt", (event) => {
+  // Keep the browser's own banner away; the button on the page shows the prompt when asked.
+  event.preventDefault();
+  install.prompt = event;
+  syncInstall();
+});
+addEventListener("appinstalled", () => {
+  install.prompt = null;
+  syncInstall();
+});
+
 function renderChat() {
   const log = el("div", { class: "log" });
   if (!state.messages.length) {
@@ -364,7 +432,8 @@ function renderChat() {
   );
   state.chat = { log, send, input };
   syncComposer();
-  app.replaceChildren(header(), log, form);
+  syncInstall();
+  app.replaceChildren(header(), install.node, log, form);
   fit();
   log.scrollTop = log.scrollHeight;
   // On a phone, focusing opens the keyboard over the screen the person has not read yet.

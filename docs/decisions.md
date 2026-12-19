@@ -391,6 +391,18 @@ Review record: ciso, PASS-WITH-NITS: a carer's session can never receive the nam
 as text only, and Telegram is untouched. Two nits left as they are: the page check does not
 reload to see the line kept, and the line is not limited to the bot's own bubbles.
 
+## D30 — An "add to home screen" button on the page (OWNER asked, 2026-12-19)
+The owner asked for an install button. The page already had a manifest and icons; it now shows
+a thin bar above the conversation with "להתקין את האפליקציה" and "לא עכשיו". On Chrome and its
+relatives the button shows the browser's own install prompt (the `beforeinstallprompt` event,
+held back until the tap). An iPhone or iPad has no such prompt, so there the button shows one
+sentence on the two taps in Safari. The bar is not shown when the page already runs from the
+home screen, after "not now" (remembered on the device), or in a browser that offers neither.
+No service worker was added (still "not done", D24): the page needs the network to answer
+anyway. Known limit: on an iPhone the installed page keeps its own sign-in, apart from
+Safari's, so the person signs in once more there. Cost if wrong: a bar that can be dismissed.
+Review record: REVIEW_RECORD
+
 ## Not done
 - One bot for several families (today: one deployment per family; the single "family" object
   would become one object per family, with per-family codes).
