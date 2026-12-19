@@ -477,6 +477,17 @@ to the PDF chain, so a document goes once more to an engine that said busy; unit
 wait being skipped near the deadline and for the latest failure winning; the two-second wait
 lives in the engine file and not in LIMITS.
 
+## D34 — The model's name also ends an answer in the owner's Telegram chat (OWNER, 2026-12-19)
+The owner asked for the same line in Telegram as on the page (D29). A group shows one message to
+everyone, so it cannot be for the owner alone there. Offered and approved: the name is added,
+in brackets on its own line, only to answers sent in the owner's private chat; groups and other
+people's chats stay as they are. It is added when the message is sent, so it is not part of the
+kept conversation the model reads back.
+Cost if wrong: an answer the owner forwards carries the model's name; the line can be removed.
+Review record: ciso, PASS-WITH-NITS: the name can reach only the owner's private chat, failure
+texts carry none, the stored conversation is unchanged. Open nits: a test for the owner asking
+inside a group, and comments that still point at D29.
+
 ## Not done
 - One bot for several families (today: one deployment per family; the single "family" object
   would become one object per family, with per-family codes).

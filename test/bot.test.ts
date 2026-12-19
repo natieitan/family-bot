@@ -357,6 +357,19 @@ describe("answering in telegram", () => {
     expect(TEXT.allowanceSpent).not.toBe(TEXT.busy);
   });
 
+  it("ends an answer with the model's name in the owner's own chat only (D29)", async () => {
+    const owner = await ownerChat();
+    const chatId = await joinedChat();
+    await post(message(owner, "מתי ההופעה?"));
+    expect(sent(owner).at(-1)!.body.text).toBe(`ההופעה ב‑21:00.\n\n(${CHAIN[0]})`);
+    await post(message(chatId, "מתי ההופעה?"));
+    expect(sent(chatId).at(-1)!.body.text).toBe("ההופעה ב‑21:00.");
+    // The name is not kept in the conversation the model sees next time.
+    modelCalls = [];
+    await post(message(owner, "ומתי חוזרים?"));
+    expect(JSON.stringify(modelCalls[0]!.body.contents)).not.toContain(`(${CHAIN[0]})`);
+  });
+
   it("tells the owner when the engines reject the key or the request", async () => {
     const owner = await ownerChat();
     const chatId = await joinedChat();

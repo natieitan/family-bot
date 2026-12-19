@@ -135,6 +135,9 @@ interface Question {
 /** Answers in the chat a message came from; `keys` shows or removes the ready-made questions. */
 type Reply = (body: string, extra?: { keys?: string[] | null }) => Promise<unknown>;
 
+/** "workers-ai:@cf/google/gemma-x" becomes "gemma-x": the model's own name, without provider or path. */
+const shortEngine = (id: string) => id.replace(/^.*[:/]/, "").slice(0, 60);
+
 export interface AskResult {
   ok: boolean;
   text: string;
@@ -443,8 +446,11 @@ export class FamilyBot extends DurableObject<Env> {
       finished();
       await typing;
     }
+    // In the owner's own chat the answer ends with the model that gave it, as on the owner's page (D29).
+    // Never in a group, where everyone would read it, and never in anyone else's chat.
+    const by = !q.isGroup && q.chatId === this.ownerChatId && result.engine ? `\n\n(${shortEngine(result.engine)})` : "";
     await tg
-      .sendMessage(q.chatId, result.text, q.isGroup ? { replyTo: q.messageId } : {})
+      .sendMessage(q.chatId, result.text + by, q.isGroup ? { replyTo: q.messageId } : {})
       .catch((err) => log("send_failed", { chat: q.chatId, error: String(err) }));
   }
 
@@ -817,7 +823,7 @@ export class FamilyBot extends DurableObject<Env> {
     try {
       const { engine, ...result } = await this.ask(chatId, s.name, text, false);
       // The model's name means something to the owner only; everyone else gets the answer alone.
-      const by = s.role === "admin" && engine ? engine.replace(/^.*[:/]/, "").slice(0, 60) : undefined;
+      const by = s.role === "admin" && engine ? shortEngine(engine) : undefined;
       return { ...result, at: Date.now(), ...(by ? { engine: by } : {}) };
     } finally {
       const left = (this.webOpen.get(chatId) ?? 1) - 1;
