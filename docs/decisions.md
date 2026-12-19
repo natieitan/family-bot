@@ -409,6 +409,12 @@ and three nits taken): fixed texts only, drawn as text; storage fails safe; the 
 cannot end up inside an icon. One nit stands as a correction to the paragraph above: on an
 iPhone the link alone opens Safari and not the icon, so the carer needs the code itself.
 
+## D31 — Access stays as it is; Telegram is used through the family group (OWNER, 2026-12-19)
+The owner noticed that an invite link shows the join code to whoever receives it. Offered:
+one-time per-person invite links, an approve-by-owner flow, or no change. He ruled: leave it as
+it is for now, and use the family group in Telegram, where only he handles a link. Per-person
+invite links stay an open idea, to be raised again if links are seen to travel.
+
 ## Not done
 - One bot for several families (today: one deployment per family; the single "family" object
   would become one object per family, with per-family codes).
