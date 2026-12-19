@@ -308,6 +308,48 @@ the vendored files match their published hashes, that nothing is fetched from an
 and that the worker runs under the existing policy. Nits taken before the push: reading stops
 after 60 seconds or 200 pages, and the library is told not to try `eval`.
 
+## D26 — The answering models, tested on the real document (OWNER asked, 2026-12-18)
+An agent wrote 34 questions with their expected answers from the owner's five-page plan (who is
+with the children when, pickups, the medicine rules, things the documents do not hold, things
+to decline, "was it already given", dates and times, phone numbers, two-fact questions) and ran
+them. No model answered what it should have declined, refused wrongly or used Markdown.
+
+| Model | Asked | Right | Wrong fact | Median s | Neurons per question |
+|---|---|---|---|---|---|
+| Cloudflare Gemma 4 26B | 10 | 10 | 0 | 15 (worst 91) | 84 |
+| Cloudflare GPT-OSS 120B | 10 | 10 | 0 | 6 | 196 |
+| Cloudflare GPT-OSS 20B | 10 | 10 | 0 | 2 | 110 |
+| Gemini 3.5 Flash-Lite, as the engine called it | 34 | 33 | 1 | 0.9 | none |
+| Gemini 3.1 Flash-Lite, the same | 34 | 33 | 1 | 0.9 | none |
+| Gemini 3.5 Flash-Lite with a thinking budget of 1024 | 34 | 34 | 0 | 2.0 | none |
+| Gemini 3.1 Flash-Lite with a thinking budget of 1024 | 34 | 34 | 0 | 1.9 | none |
+| Gemma 4 26B hosted by Google | 34 | 31 | 1 | 1.2 | none |
+| Gemini 4 Helium | 17 | 17 | 0 | 4 | none, 20 requests a day |
+| Gemini 3.8 Flash | 10 asked, 4 answered | 4 | 0 | 64 | none, 20 requests a day |
+
+The wrong fact of both lite models without thinking was the same and the worst kind: asked
+whether a child who finished eating five minutes ago may take the pill now, they said yes (the
+document says to wait ten minutes), in 9 of 9 and 8 of 9 repeats. With the thinking budget both
+were right in the full run and in three repeats each. Over three hours and about 133 requests
+each, 3.5 Flash-Lite refused twice (fine on the next try) and 3.1 never.
+Decided, unmarked:
+- Gemma 4 26B on Cloudflare stays first.
+- `gemini:gemini-3.5-flash-lite` is second, unmarked, and the engine always sends it the thinking
+  budget. It is the only fallback that does not draw on Cloudflare's daily allowance. It does
+  nothing until the owner adds a `GEMINI_API_KEY` secret (Google AI Studio, no payment method);
+  his ruling in D21 covers sending these documents there.
+- GPT-OSS 120B stays last and keeps its mark: ten clean answers do not clear D20's wrong carer,
+  and the questions aimed at that error did not get to run.
+- Ruled out: the lite models without the thinking budget; Google-hosted Gemma (53 refusals in
+  34 questions, two questions a minute, one wrong date); Gemini 3.8 Flash, 4 Hydrogen and
+  4 Helium as answering engines (20 requests a day); GLM 5.3 (about 8 questions a day).
+- Not tested: the other 24 questions on the Cloudflare models, GPT-OSS 20B as a replacement for
+  120B (half the cost, 2 seconds: the likely next step), and several catalogue models.
+What the night cost: the tests, with the day's earlier ones, used up the account's 10,000
+neurons at 21:53 UTC, so the live bot could not answer from then until the allowance came
+back. From now on a model test against this account is budgeted in advance and kept well
+inside the day's allowance (AGENTS.md §4).
+
 ## Not done
 - One bot for several families (today: one deployment per family; the single "family" object
   would become one object per family, with per-family codes).

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ChainExhausted, EngineError, parseChain, WorkersAiEngine, type WorkersAiBinding } from "../src/engine";
+import { ChainExhausted, EngineError, GeminiEngine, parseChain, WorkersAiEngine, type WorkersAiBinding } from "../src/engine";
 
 const TOOL = { name: "create_reminder", description: "x", parameters: { type: "object", properties: {} } };
 const base = { system: "sys", tools: [], maxOutputTokens: 100, timeoutMs: 1000 };
@@ -134,5 +134,24 @@ describe("parseChain", () => {
   it("rejects model names that do not fit their provider, so a name cannot steer a request elsewhere", () => {
     const keys = { AI: binding({}), GEMINI_API_KEY: "k" };
     expect(parseChain("gemini:../../v1/other, gemini:@cf/x/y, workers-ai:gemma, workers-ai:@cf/a/../b", keys)).toEqual([]);
+  });
+});
+
+describe("GeminiEngine", () => {
+  const ask = async (model: string) => {
+    let sent: any;
+    const fake = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      sent = JSON.parse(String(init?.body));
+      return Response.json({ candidates: [{ content: { role: "model", parts: [{ text: "שלום" }] }, finishReason: "STOP" }], usageMetadata: {} });
+    }) as typeof fetch;
+    await new GeminiEngine(model, "key", false, fake).complete({ ...base, turns: [{ role: "user", text: "x" }] });
+    return sent.generationConfig;
+  };
+
+  it("gives the lite models a thinking budget, and leaves the others as they are", async () => {
+    // Without it the lite models said a bare yes to a pill question that needed two facts weighed.
+    expect((await ask("gemini-3.5-flash-lite")).thinkingConfig).toEqual({ thinkingBudget: 1024 });
+    expect((await ask("gemini-3.1-flash-lite")).thinkingConfig).toEqual({ thinkingBudget: 1024 });
+    expect((await ask("gemini-3.8-flash")).thinkingConfig).toBeUndefined();
   });
 });

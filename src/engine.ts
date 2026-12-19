@@ -104,6 +104,9 @@ function geminiSchema(schema: unknown): unknown {
   return out;
 }
 
+/** Tokens a "lite" Gemini model may spend reasoning before it answers. */
+const LITE_THINKING_BUDGET = 1024;
+
 export class GeminiEngine implements Engine {
   readonly id: string;
   readonly readsFiles = true;
@@ -150,7 +153,13 @@ export class GeminiEngine implements Engine {
     const body: Record<string, unknown> = {
       systemInstruction: { parts: [{ text: req.system }] },
       contents: this.toContents(req.turns),
-      generationConfig: { maxOutputTokens: req.maxOutputTokens },
+      // The "lite" models answer without thinking unless told to, and then get wrong exactly the
+      // questions that need two facts weighed ("he ate five minutes ago, may he take the pill?").
+      // With a thinking budget they got all 34 test questions right (D26); never use them without it.
+      generationConfig: {
+        maxOutputTokens: req.maxOutputTokens,
+        ...(/flash-lite/.test(this.model) ? { thinkingConfig: { thinkingBudget: LITE_THINKING_BUDGET } } : {}),
+      },
     };
     if (req.tools.length) {
       body.tools = [

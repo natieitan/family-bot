@@ -19,11 +19,12 @@
   "vars": {
     "TIMEZONE": "Asia/Jerusalem",
     // Tried in order; a leading "~" marks a last resort whose answers carry a "please double-check" note.
-    // Chosen on 2026-12-18 from a 12-question Hebrew test: Gemma 4 got 12 of 12, GPT-OSS 6 of 6.
-    "MODEL_CHAIN": "workers-ai:@cf/google/gemma-4-26b-a4b-it,~workers-ai:@cf/openai/gpt-oss-120b",
+    // Chosen from the tests in docs/decisions.md D4 and D26. The Gemini entry is skipped until a
+    // GEMINI_API_KEY secret exists; it is the only fallback that does not share Cloudflare's daily allowance.
+    "MODEL_CHAIN": "workers-ai:@cf/google/gemma-4-26b-a4b-it,gemini:gemini-3.5-flash-lite,~workers-ai:@cf/openai/gpt-oss-120b",
     // For turning an uploaded PDF into a fact sheet. Only models that read a PDF directly are used,
     // so PDF upload is off unless a GEMINI_API_KEY secret is set (see docs/decisions.md D14 first).
-    "INGEST_CHAIN": "gemini:gemini-4-hydrogen,gemini:gemini-3.8-flash,gemini:gemini-3.5-flash"
+    "INGEST_CHAIN": "gemini:gemini-4-hydrogen,gemini:gemini-3.8-flash,gemini:gemini-3.5-flash,gemini:gemini-3.1-flash-lite"
   }
   // Secrets (set in the Cloudflare dashboard, never in this file): JOIN_CODE, ADMIN_CODE,
   // and for Telegram: TELEGRAM_BOT_TOKEN, TELEGRAM_WEBHOOK_SECRET. See README.
