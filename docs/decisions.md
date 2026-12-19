@@ -589,6 +589,25 @@ late-confirmation alert gives an hour without a date; the "written messages only
 rate-limited; a turn whose text was wholly filtered but did save a reminder is kept in history
 as "could not phrase an answer".
 
+## D38 — The bot registers its own command menu (OWNER asked, 2026-12-19)
+The owner typed "/" and saw no list: the webhook had been set through a browser address, which
+skips the setup script's menu step, and the session cannot do it for him because the bot's
+token is a secret it cannot read. The bot now registers the list itself, on the first message
+from a joined chat after a deploy that changes the list, and again when the owner changes.
+Everyone sees the three everyday commands. Administrators of any group also see `/always`,
+`/mention` and `/join`, which only the owner can use (a scope for "the owner in a group" would
+need the group's id). The owner's private chat also lists `/docs` and `/chats`; `/revoke` and
+`/allow` need a number after them and are left out. A stranger's message triggers nothing. If
+the call fails it is logged and not repeated until the list or the owner changes.
+This is D37's "command menu for the owner" from the later list, taken now.
+Cost if wrong: a menu that shows a command its reader cannot use, which answers "only the
+person who set up the assistant can send this".
+Review record: ciso, PASS-WITH-NITS twice: a stranger cannot trigger a call, the calls run once
+per list and owner, the menus hold only command names. Taken from the review: the README warns
+that the browser address for the webhook holds the token and the secret (the owner had opened
+it in an ordinary window that morning and was told). Open: the previous owner's chat keeps its
+list after ownership moves; a failed call is not retried until the list or the owner changes.
+
 ## Not done
 - One bot for several families (today: one deployment per family; the single "family" object
   would become one object per family, with per-family codes).

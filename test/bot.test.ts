@@ -750,6 +750,29 @@ describe("telegram groups", () => {
     expect(modelCalls).toEqual([]);
   });
 
+  it("registers its own command menu once, with the owner's commands in the owner's chat only (D38)", async () => {
+    const stranger = nextChatId++;
+    await post(message(stranger, "שלום"));
+    expect(tgCalls.filter((c) => c.method === "setMyCommands")).toEqual([]);
+
+    const chatId = nextChatId++;
+    await post(message(chatId, `/join ${JOIN}`));
+    await post(message(chatId, "מתי ההופעה?"));
+    const first = tgCalls.filter((c) => c.method === "setMyCommands");
+    expect(first.map((c) => c.body.scope?.type)).toEqual([undefined, "all_chat_administrators"]);
+    expect(first[0]!.body.commands.map((c: any) => c.command)).toEqual(["help", "reminders", "forget"]);
+    expect(first[1]!.body.commands.map((c: any) => c.command)).toContain("always");
+
+    tgCalls = [];
+    const owner = nextChatId++;
+    await post(message(owner, `/start ${ADMIN}`));
+    await post(message(owner, "מתי ההופעה?"));
+    const again = tgCalls.filter((c) => c.method === "setMyCommands");
+    expect(again).toHaveLength(3);
+    expect(again[2]!.body.scope).toEqual({ type: "chat", chat_id: owner });
+    expect(again[2]!.body.commands.map((c: any) => c.command)).toEqual(["help", "reminders", "forget", "docs", "chats"]);
+  });
+
   it("ignores a command addressed to a different bot", async () => {
     const chatId = await joinedChat(group(nextChatId));
     await post(message(chatId, "/help@some_other_bot", group(chatId)));

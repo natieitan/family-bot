@@ -78,6 +78,28 @@ export const LIMITS = {
 };
 
 /**
+ * The commands Telegram lists after "/". Bump the version whenever a list changes.
+ * scripts/telegram-setup.mjs sets the same everyday three: keep the two alike.
+ */
+const MENU_VERSION = "1";
+const MENU = {
+  everyone: [
+    { command: "help", description: "מה אפשר לשאול ולבקש" },
+    { command: "reminders", description: "התזכורות הפעילות" },
+    { command: "forget", description: "למחוק את היסטוריית השיחה" },
+  ],
+  group: [
+    { command: "always", description: "לענות לכל הודעה בקבוצה" },
+    { command: "mention", description: "לענות רק לתיוג" },
+    { command: "join", description: "לחבר את הקבוצה הזו" },
+  ],
+  owner: [
+    { command: "docs", description: "המסמכים" },
+    { command: "chats", description: "מי מחובר" },
+  ],
+};
+
+/**
  * Questions that fit most family documents, offered as keys under the text box in Telegram.
  * The page offers the same three (SUGGESTIONS in public/app.js): change both together.
  */
@@ -414,6 +436,8 @@ export class FamilyBot extends DurableObject<Env> {
     }
     if (!msg.from || msg.from.is_bot || msg.chat.type === "channel") return;
     const chatId = msg.chat.id;
+    // Only for a chat that has joined: a stranger's message makes the bot do nothing at all.
+    if (this.store.isAuthorized(chatId)) await this.syncMenu();
     const isGroup = msg.chat.type !== "private";
     const now = Date.now();
     const text = msg.text?.trim() ?? "";
@@ -521,6 +545,31 @@ export class FamilyBot extends DurableObject<Env> {
   /** A wait between two tries. A method of its own so a test can skip the wait. */
   private pause(ms: number): Promise<void> {
     return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  /**
+   * Registers the list Telegram shows when someone types "/" (D38). Done by the bot itself, once
+   * per version of the list and again when the owner changes, so nobody has to do it by hand.
+   * Everyone sees the three everyday commands; group administrators also see the group ones (only
+   * the owner can use them); the owner's own chat also lists the owner's.
+   */
+  private async syncMenu(): Promise<void> {
+    const owner = this.ownerChatId;
+    const state = `${MENU_VERSION}:${owner ?? ""}`;
+    if (this.store.getSetting("menu") === state) return;
+    // Marked first: a failure is logged and tried again only with the next version or owner, never on every message.
+    this.store.setSetting("menu", state);
+    const tg = this.tg!;
+    try {
+      await tg.call("setMyCommands", { commands: MENU.everyone });
+      await tg.call("setMyCommands", { commands: [...MENU.everyone, ...MENU.group], scope: { type: "all_chat_administrators" } });
+      if (owner !== undefined) {
+        await tg.call("setMyCommands", { commands: [...MENU.everyone, ...MENU.owner], scope: { type: "chat", chat_id: owner } });
+      }
+      log("menu_set", { owner: owner !== undefined });
+    } catch (err) {
+      log("menu_failed", { error: String(err) });
+    }
   }
 
   private groupAlways(chatId: number): boolean {
@@ -638,6 +687,7 @@ export class FamilyBot extends DurableObject<Env> {
     if (asOwner) {
       const previous = this.ownerChatId;
       this.store.setSetting("owner_chat_id", String(chatId));
+      await this.syncMenu();
       this.store.addEvent(`בעלות הבוט בטלגרם נקבעה לצ'אט של "${displayName(msg.from)}".`, now);
       if (previous !== undefined && previous !== chatId) {
         // Never rate-limited: the previous owner must hear about this.

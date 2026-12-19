@@ -86,6 +86,13 @@ into text there. The page's own PDF reading uses no model and does not change. R
 2. Add two more secrets in the Cloudflare project: `TELEGRAM_BOT_TOKEN`, and `TELEGRAM_WEBHOOK_SECRET`
    (16-256 characters: letters, digits, `_` or `-`). Then register the webhook once, from any computer:
    `TELEGRAM_BOT_TOKEN=… TELEGRAM_WEBHOOK_SECRET=… WORKER_URL=https://<address> node scripts/telegram-setup.mjs`
+   Without Node, opening this address in a browser does the same:
+   `https://api.telegram.org/bot<token>/setWebhook?url=https://<address>/telegram/webhook&secret_token=<secret>&allowed_updates=["message","callback_query"]`
+   Use a private window for it: the address holds the token and the secret, and an ordinary
+   window keeps it in the browser's history. If it was opened in one, clear that entry, or get
+   a new token (BotFather → `/mybots` → the bot → API Token → Revoke), save it and set the
+   webhook again.
+   The list shown after typing "/" is registered by the bot itself (D38).
 3. Owner: open `https://t.me/<bot>?start=<ADMIN_CODE>` and press Start. Alerts arrive in this chat,
    and a PDF or text file sent here is added as a document.
 4. Family group: add the bot to the group and send `/join` there yourself; from the owner it

@@ -30,6 +30,8 @@ await call("setWebhook", {
   // Only the update types the bot handles.
   allowed_updates: ["message", "callback_query"],
 });
+// The bot registers this list itself, with more for the owner and for group administrators
+// (MENU in src/bot.ts, D38). Kept here so the menu exists before the first message; keep the two alike.
 await call("setMyCommands", {
   commands: [
     { command: "help", description: "מה אפשר לשאול ולבקש" },
