@@ -3,7 +3,7 @@
 
 import { env, reset, runDurableObjectAlarm, runInDurableObject, SELF } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { LIMITS, type FamilyBot } from "../src/bot";
+import { LIMITS, TEXT, type FamilyBot } from "../src/bot";
 import { zonedToUtc } from "../src/time";
 
 const TZ = "Asia/Jerusalem";
@@ -336,6 +336,15 @@ describe("answering in telegram", () => {
     modelCalls = [];
     await post(message(chatId, "ועכשיו?"));
     expect(modelCalls[0]!.body.contents.map((t: any) => t.role)).toEqual(["user", "model", "user"]);
+  });
+
+  it("names no clock time when the free allowance is used up (D27)", () => {
+    // The provider's documented reset hour did not hold, so neither text may promise one.
+    for (const text of [TEXT.allowanceSpent, TEXT.allowanceAlert]) {
+      expect(text).not.toMatch(/\d{1,2}:\d{2}/);
+      expect(text.length).toBeGreaterThan(20);
+    }
+    expect(TEXT.allowanceSpent).not.toBe(TEXT.busy);
   });
 
   it("tells the owner when the engines reject the key or the request", async () => {

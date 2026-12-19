@@ -73,7 +73,7 @@ export const LIMITS = {
   ingestAttempts: 8,
 };
 
-const TEXT = {
+export const TEXT = {
   private: "זה בוט פרטי של המשפחה. מצטרפים דרך קישור ההצטרפות שקיבלתם.",
   joined: "מחובר ✓ אפשר לשאול אותי על מה שכתוב במסמכים של המשפחה ולבקש תזכורות. ‎/help להסבר קצר.",
   alreadyJoined: "הצ'אט הזה כבר מחובר.",
@@ -94,7 +94,9 @@ const TEXT = {
   rateLimited: "הגענו למכסת השאלות לשעה הזו. נסו שוב בעוד כמה דקות.",
   dailyLimit: "עניתי היום על הרבה שאלות ואני צריך הפסקה עד מחר. בינתיים אפשר לשאול את מי ששלח לכם את הקישור.",
   busy: "אני עמוס כרגע. נסו שוב בעוד כמה דקות, ואם זה דחוף, שאלו את מי ששלח לכם את הקישור.",
-  allowanceSpent: (until: string) => `עניתי היום על כל השאלות שאני יכול, ואחזור לענות ב‑${until}. עד אז אפשר לשאול את מי ששלח לכם את הקישור.`,
+  // No hour in these two: the provider's documented reset time did not hold on this account (D27).
+  allowanceSpent: "עניתי על כל השאלות שאני יכול כרגע. נסו שוב מחר, ובינתיים אפשר לשאול את מי ששלח לכם את הקישור.",
+  allowanceAlert: "⚠️ המכסה היומית החינמית של המודלים נגמרה, והבוט לא עונה עד שהיא מתחדשת. מי ששואל מקבל הודעה על כך.",
   unavailable: "אני לא עובד כרגע בגלל תקלה, וכבר דיווחתי עליה. בינתיים אפשר לשאול את מי ששלח לכם את הקישור.",
   failed: "משהו השתבש אצלי. נסו שוב בעוד רגע.",
   remindersKept: "שינויים בתזכורות נשמרו: ‎/reminders",
@@ -282,12 +284,6 @@ export class FamilyBot extends DurableObject<Env> {
   }
 
   /** Why a question may not go to a model right now, or null when it may. */
-  /** When the providers' daily allowance starts again (midnight UTC), as a local clock time. */
-  private resetTime(): string {
-    const now = new Date();
-    return localParts(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1), this.tz).time;
-  }
-
   private refusal(chatId: number, question: string, now: number): string | null {
     if (question.length > LIMITS.maxQuestionChars) return TEXT.tooLong;
     if (this.store.inboxPending(chatId) >= LIMITS.pendingPerChat) return TEXT.stillWorking;
@@ -322,9 +318,9 @@ export class FamilyBot extends DurableObject<Env> {
     } catch (err) {
       let apology = TEXT.failed;
       if (err instanceof ChainExhausted) {
-        apology = err.needsOwner ? TEXT.unavailable : err.allowanceSpent ? TEXT.allowanceSpent(this.resetTime()) : TEXT.busy;
+        apology = err.needsOwner ? TEXT.unavailable : err.allowanceSpent ? TEXT.allowanceSpent : TEXT.busy;
         if (err.allowanceSpent) {
-          await this.notifyOwner("allowance_spent", `⚠️ המכסה היומית החינמית של המודלים נגמרה, והבוט לא עונה עד ${this.resetTime()}. מי ששואל מקבל הודעה על כך.`);
+          await this.notifyOwner("allowance_spent", TEXT.allowanceAlert);
         }
         if (err.needsOwner) {
           await this.notifyOwner("engines_broken", "⚠️ הבוט לא מצליח לפנות לאף מודל. בדרך כלל זה מפתח API שגוי או חסר, או שם מודל שכבר לא קיים. הפרטים ביומן של Cloudflare.");

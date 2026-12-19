@@ -254,7 +254,7 @@ the morning report) gave fifteen proposals; the reviewer-critic sorted them. Bui
 all reversible:
 - **An honest message when the free allowance is used up.** Only when every engine reports its
   daily allocation spent (the platform's own "4006" text, not any 429), people are told when the
-  bot will answer again (midnight UTC as a local clock time) and the owner is alerted. A merely
+  bot will answer again (midnight UTC as a local clock time; replaced in D27) and the owner is alerted. A merely
   busy engine still gets "try again in a few minutes".
 - **The documents, to read.** A "מסמכים" tab shows the active, ready documents as plain text,
   with no model involved, so it works when nothing answers. Off for family members until the
@@ -346,8 +346,8 @@ Decided, unmarked:
 - Not tested: the other 24 questions on the Cloudflare models, GPT-OSS 20B as a replacement for
   120B (half the cost, 2 seconds: the likely next step), and several catalogue models.
 What the night cost: the tests, with the day's earlier ones, used up the account's 10,000
-neurons at 21:53 UTC, so the live bot could not answer from then until the allowance came
-back. From now on a model test against this account is budgeted in advance and kept well
+neurons at 21:53 UTC, so the live bot could not answer from then on (how long: D27).
+From now on a model test against this account is budgeted in advance and kept well
 inside the day's allowance (AGENTS.md §4).
 Review record: ciso, PASS-WITH-NITS: nothing changes without the key; with it the lite model
 cannot be called without the thinking budget; the key cannot reach a log. Nits taken: the
@@ -355,12 +355,29 @@ README says what adding the key switches on, and the test budget has a number. I
 the legal read of Google's terms on age and region, is in "Open for the owner" and is owed
 before the key is created, not before this push.
 
+## D27 — The allowance message no longer names an hour (2026-12-19)
+Cloudflare's documentation says the daily free allocation resets at 00:00 UTC. Measured on this
+account: used up at 21:53 UTC on 18.12, and a check every ten minutes still got the "4006"
+refusal at 04:59 UTC on 19.12, five hours after the documented reset. So the bot was telling
+people it would answer again at 02:00 local time, and did not. The cause is not known (usage
+figures for the account are not readable from the session); a rolling 24-hour window would fit.
+The message now names no hour and promises none: "try again tomorrow", and the owner's alert
+says "until it returns". When the allowance actually returns is still not measured (see "Not
+done"); if it proves to be a fixed hour, the hour can come back. Cost if wrong: "tomorrow" may
+still be early if the return takes longer than a day, which nothing measured so far supports
+or rules out. A test pins that neither text carries a clock time.
+Review record: ciso, PASS-WITH-NITS, then PASS after the nits were taken and re-checked: the
+first wording ("within a day") was still an unproven promise and was replaced; "today" was
+dropped; the test was added. Left open by the reviewer: a test that drives the used-up path
+through the whole bot, which needs a Workers AI fake the tests do not have yet.
+
 ## Not done
 - One bot for several families (today: one deployment per family; the single "family" object
   would become one object per family, with per-family codes).
 - Private access only while the person is a member of the family group.
 - An escalation chat for unconfirmed medicine reminders.
 - Scanned PDFs (a picture of a page has no text to read; D25).
+- Measuring when the free allowance actually returns after it is used up (D27).
 
 ## Open for the owner
 1. **The two codes.** `JOIN_CODE` and `ADMIN_CODE` in the Cloudflare project (README, Deploy).
