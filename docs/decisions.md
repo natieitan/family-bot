@@ -371,6 +371,14 @@ first wording ("within a day") was still an unproven promise and was replaced; "
 dropped; the test was added. Left open by the reviewer: a test that drives the used-up path
 through the whole bot, which needs a Workers AI fake the tests do not have yet.
 
+## D28 — Google's free tier may be used despite its age and region terms (OWNER, 2026-12-19)
+Asked about the two points in Google's free-tier terms (for users of 18 and over and not for an
+app likely to be used by under-18s; users in the EEA, Switzerland or the UK require the paid
+service), the owner ruled: no problem with using Google. He creates the key himself. Also
+seen that morning: the bot itself, not only the session's check, was still refused at 07:58
+local time while Cloudflare's dashboard showed 0 of 10k neurons used "today" and 13.09k in the
+last 24 hours, which fits a rolling 24-hour limit (D27) and is still not proven.
+
 ## Not done
 - One bot for several families (today: one deployment per family; the single "family" object
   would become one object per family, with per-family codes).
@@ -385,9 +393,6 @@ through the whole bot, which needs a Workers AI fake the tests do not have yet.
 2. **Telegram**, when reminders are wanted: a BotFather token (README).
 3. **A Google key, for a fallback that does not share Cloudflare's daily allowance (D26).**
    Create a key in Google AI Studio (no payment method) and save it as the `GEMINI_API_KEY`
-   secret. Before doing so, two points in Google's terms for the free tier need his ruling,
-   which D21 did not cover: the API is for users of 18 and over and not for an app "likely to be
-   accessed by individuals under the age of 18" (a teenage babysitter, the children themselves);
-   and apps made available to users in the EEA, Switzerland or the UK may use only the paid
-   service (the family uses this abroad). The ciso reviewer asked for a legal read of the
-   current terms on these two points first. PDF on the page needs no key (D25).
+   secret. The two points in Google's free-tier terms (18 and over; EEA, Switzerland and UK)
+   were put to the owner, who ruled on 2026-12-19 that using Google is not a problem (D28).
+   PDF on the page needs no key (D25).
