@@ -128,6 +128,8 @@ export interface AskResult {
   text: string;
   /** Server time of the answer, so the page can tell an answer given before the documents changed. */
   at?: number;
+  /** Which model answered, as a short name. Only the owner's page is told (D29). */
+  engine?: string;
 }
 
 function displayName(user: TgUser | undefined): string {
@@ -314,7 +316,7 @@ export class FamilyBot extends DurableObject<Env> {
       );
       record(value.text);
       log("answered", { chat: chatId, engine: engine.id, ms: Date.now() - now, ...value.usage });
-      return { ok: true, text: engine.weak ? `${value.text}\n\n${TEXT.weak}` : value.text };
+      return { ok: true, text: engine.weak ? `${value.text}\n\n${TEXT.weak}` : value.text, engine: engine.id };
     } catch (err) {
       let apology = TEXT.failed;
       if (err instanceof ChainExhausted) {
@@ -781,7 +783,10 @@ export class FamilyBot extends DurableObject<Env> {
     this.store.recordUsage(chatId, now);
     this.webOpen.set(chatId, open + 1);
     try {
-      return { ...(await this.ask(chatId, s.name, text, false)), at: Date.now() };
+      const { engine, ...result } = await this.ask(chatId, s.name, text, false);
+      // The model's name means something to the owner only; everyone else gets the answer alone.
+      const by = s.role === "admin" && engine ? engine.replace(/^.*[:/]/, "").slice(0, 60) : undefined;
+      return { ...result, at: Date.now(), ...(by ? { engine: by } : {}) };
     } finally {
       const left = (this.webOpen.get(chatId) ?? 1) - 1;
       if (left > 0) this.webOpen.set(chatId, left);

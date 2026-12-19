@@ -52,7 +52,7 @@ function fake(page) {
     if (f.ask === "down") return down(r);
     if (f.ask === "500") return r.fulfill({ status: 500, json: {} });
     if (f.ask === "401") return r.fulfill({ status: 401, json: {} });
-    return r.fulfill({ json: { ok: true, text: f.answer(q), at: f.at() } }).catch(() => {});
+    return r.fulfill({ json: { ok: true, text: f.answer(q), at: f.at(), ...(f.engine ? { engine: f.engine } : {}) } }).catch(() => {});
   });
   page.route("**/api/admin/state", (r) => r.fulfill({ json: f.admin }));
   page.route("**/api/admin/documents/*", (r) => (f.save === "ok" ? r.fulfill({ json: { ok: true } }) : r.fulfill({ status: 400, json: { ok: false, error: "לא נשמר: דף ריק אי אפשר לשמור." } })));
@@ -161,6 +161,13 @@ async function main() {
   await page.locator(".again").first().click();
   await page.waitForTimeout(200);
   check("ask again resends the question and removes its button", (await texts()).at(-2).startsWith("מתי אוספים?") && (await page.locator(".again").count()) === 1);
+  // The owner's page is told which model answered; it is shown under the answer and kept across a refresh.
+  f.engine = "model-x-1";
+  await box().fill("מי ענה?");
+  await box().press("Enter");
+  await page.waitForTimeout(300);
+  check("the answering model is shown when the server names it", (await page.locator(".msg.bot .by").last().innerText()) === "model-x-1" && (await page.locator(".by").count()) === 1);
+  f.engine = undefined;
 
   // --- links and phone numbers ---
   f.answer = () => "המרפאה: https://example.com/clinic/hours. המפה (https://example.com/a?b=1) והטלפון 054-7434342, או 09-8619854. קוד שער *1234#";

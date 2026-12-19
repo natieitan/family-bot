@@ -607,6 +607,10 @@ describe("the browser page", () => {
     modelCalls = [];
     const answer = await web("/ask", { cookie, json: { question: "מתי ההופעה?" } });
     expect(answer.body).toMatchObject({ ok: true, text: "ההופעה ב‑21:00." });
+    // Which model answered is the owner's to see, not a carer's (D29).
+    expect(answer.body.engine).toBeUndefined();
+    const owner = await signIn(ADMIN);
+    expect((await web("/ask", { cookie: owner, json: { question: "מתי ההופעה?" } })).body).toMatchObject({ ok: true, engine: CHAIN[0] });
     expect(modelCalls[0]!.body.tools).toBeUndefined();
     expect(modelCalls[0]!.body.contents.at(-1).parts[0].text).toMatch(/סבתא רותי: מתי ההופעה\?$/);
     expect(modelCalls[0]!.body.systemInstruction.parts[0].text).toContain("This channel cannot send reminders");

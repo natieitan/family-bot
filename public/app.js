@@ -189,6 +189,8 @@ function paint(m) {
   }
   // The conversation is kept for days: every message says when it was written.
   if (!m.wait && m.at) m.node.append(el("time", { class: "at", text: when(m.at) }));
+  // The owner is also told which model answered.
+  if (!m.wait && m.by) m.node.append(el("div", { class: "by", text: m.by }));
   return m.node;
 }
 
@@ -214,7 +216,7 @@ function saveChat() {
   try {
     const mine = state.messages.map((m) => (m.wait
       ? { id: m.id, who: "bot", text: "התשובה לא הגיעה כי הדף נטען מחדש.", failed: true, at: m.at, q: m.q }
-      : { id: m.id, who: m.who, text: m.text, failed: m.failed === true, at: m.at, sat: m.sat, q: m.failed ? m.q : undefined }));
+      : { id: m.id, who: m.who, text: m.text, failed: m.failed === true, at: m.at, sat: m.sat, by: m.by, q: m.failed ? m.q : undefined }));
     // Another tab of the same person may have written since: keep its messages too.
     const seen = new Set(state.messages.map(rowKey));
     const others = storedRows().filter((m) => !seen.has(rowKey(m)));
@@ -236,6 +238,7 @@ function storedRows() {
           id: typeof m.id === "string" ? m.id.slice(0, 40) : undefined,
           who: m.who, text: m.text.slice(0, 8000), failed: m.failed === true, at: m.at,
           sat: typeof m.sat === "number" ? m.sat : undefined,
+          by: typeof m.by === "string" ? m.by.slice(0, 60) : undefined,
           q: m.failed === true && typeof m.q === "string" ? m.q.slice(0, 2000) : undefined,
         }))
     : [];
@@ -421,6 +424,7 @@ async function deliver(question, answer) {
   if (res.status === 401) answer.q = undefined;
   // The server's clock, not the phone's: it is compared with the server's time of the last document change.
   if (typeof body.at === "number") answer.sat = body.at;
+  if (typeof body.engine === "string" && body.engine) answer.by = body.engine.slice(0, 60);
   // Keep the view where the reader is unless they were already at the bottom.
   const log = state.chat?.log;
   const atBottom = log ? log.scrollHeight - log.scrollTop - log.clientHeight < 80 : false;

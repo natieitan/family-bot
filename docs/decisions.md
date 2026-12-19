@@ -379,6 +379,18 @@ seen that morning: the bot itself, not only the session's check, was still refus
 local time while Cloudflare's dashboard showed 0 of 10k neurons used "today" and 13.09k in the
 last 24 hours, which fits a rolling 24-hour limit (D27) and is still not proven.
 
+## D29 — The owner sees which model answered (OWNER asked, 2026-12-19)
+After the Google fallback answered for the first time, the owner asked how to tell which model
+an answer came from, and suggested a note at the end of the answer. Built as a small line under
+the answer on the page, next to its time, not as part of the answer text: the text stays what
+the model said (D7, D17), and Telegram and the kept conversation history are unchanged. The
+server names the model (its short name, without the provider prefix) only to a session signed
+in with the owner's code; a carer's page is told nothing, since a model name means nothing to
+them. Cost if wrong: none to answers; the line can be removed or widened to everyone.
+Review record: ciso, PASS-WITH-NITS: a carer's session can never receive the name, it is drawn
+as text only, and Telegram is untouched. Two nits left as they are: the page check does not
+reload to see the line kept, and the line is not limited to the bot's own bubbles.
+
 ## Not done
 - One bot for several families (today: one deployment per family; the single "family" object
   would become one object per family, with per-family codes).
