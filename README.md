@@ -73,9 +73,12 @@ One-time setup, all in the Cloudflare dashboard:
 4. **Family**: send them `https://<address>/#c=<JOIN_CODE>`. On a phone, "Add to Home Screen" makes it an icon.
 
 The models are Cloudflare's own (Workers AI), reached through the `ai` binding in `wrangler.jsonc`:
-no key, and a free daily allowance after which the bot answers "busy" until midnight UTC.
-A `GEMINI_API_KEY` secret is optional and only used if `MODEL_CHAIN` names a `gemini:` engine;
-read `docs/decisions.md` D8 before sending personal documents to Google's free tier.
+no key, and a free daily allowance after which the bot says when it will answer again.
+A `GEMINI_API_KEY` secret (Google AI Studio, no payment method) is optional. Adding it switches
+on two things: any question the first model does not answer goes to Google's free tier with
+every active document in the request, and a PDF sent in the owner's Telegram chat is rewritten
+into text there. The page's own PDF reading uses no model and does not change. Read
+`docs/decisions.md` D8, D21 and D26, and "Open for the owner" there, before adding it.
 
 ### Adding Telegram (for reminders and the family group)
 

@@ -80,9 +80,9 @@ question and answer as private, and the repository as if it could leak.
   If Playwright is not available, say so in the report: the check is
   skipped, not passed.
 - A test against the account's real models spends the family's own daily
-  allowance (D26): set a neuron budget first, keep it to a small share of
-  the day, count as you go, and stop at the budget. Never fan out several
-  agents on the same account.
+  allowance (D26): set a neuron budget first, at most 2,000 a day for all
+  tests together, count as you go, and stop at the budget. Never fan out
+  several agents on the same account.
 - After editing src/ or wrangler.jsonc: `npx wrangler deploy --dry-run
   --outdir <scratch dir>`. Never a real `wrangler deploy` from a session.
 

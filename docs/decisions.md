@@ -349,6 +349,11 @@ What the night cost: the tests, with the day's earlier ones, used up the account
 neurons at 21:53 UTC, so the live bot could not answer from then until the allowance came
 back. From now on a model test against this account is budgeted in advance and kept well
 inside the day's allowance (AGENTS.md §4).
+Review record: ciso, PASS-WITH-NITS: nothing changes without the key; with it the lite model
+cannot be called without the thinking budget; the key cannot reach a log. Nits taken: the
+README says what adding the key switches on, and the test budget has a number. Its open item,
+the legal read of Google's terms on age and region, is in "Open for the owner" and is owed
+before the key is created, not before this push.
 
 ## Not done
 - One bot for several families (today: one deployment per family; the single "family" object
@@ -361,5 +366,11 @@ inside the day's allowance (AGENTS.md §4).
 1. **The two codes.** `JOIN_CODE` and `ADMIN_CODE` in the Cloudflare project (README, Deploy).
    Until they exist the page is locked.
 2. **Telegram**, when reminders are wanted: a BotFather token (README).
-3. **PDF.** Off by default (D14). To allow it for non-personal documents, add a Google AI Studio
-   key as the `GEMINI_API_KEY` secret.
+3. **A Google key, for a fallback that does not share Cloudflare's daily allowance (D26).**
+   Create a key in Google AI Studio (no payment method) and save it as the `GEMINI_API_KEY`
+   secret. Before doing so, two points in Google's terms for the free tier need his ruling,
+   which D21 did not cover: the API is for users of 18 and over and not for an app "likely to be
+   accessed by individuals under the age of 18" (a teenage babysitter, the children themselves);
+   and apps made available to users in the EEA, Switzerland or the UK may use only the paid
+   service (the family uses this abroad). The ciso reviewer asked for a legal read of the
+   current terms on these two points first. PDF on the page needs no key (D25).
