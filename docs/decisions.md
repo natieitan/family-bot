@@ -608,6 +608,16 @@ that the browser address for the webhook holds the token and the secret (the own
 it in an ordinary window that morning and was told). Open: the previous owner's chat keeps its
 list after ownership moves; a failed call is not retried until the list or the owner changes.
 
+## D39 — Google's free limits for this project, as its dashboard shows them (2026-12-19)
+From the owner's screenshot of AI Studio's rate-limit page for the project (free tier):
+Gemini 3.5 Flash-Lite allows 15 requests a minute, 250,000 input tokens a minute and 500
+requests a day; used that day: 6 requests, 2 of them refused with 503. A question sends about
+7,000 tokens (the document), so the binding limits are 15 a minute and 500 a day. The bot's own
+daily ceiling on questions is below that, so Google alone can carry a full day when Cloudflare
+is out; a reminder request can take up to four calls, which is the case to watch. The row for
+3.1 Flash-Lite was not on the screenshot. Google's public pages give no numbers for these
+models; they say the daily count resets at midnight Pacific time and is counted per project.
+
 ## Not done
 - One bot for several families (today: one deployment per family; the single "family" object
   would become one object per family, with per-family codes).
