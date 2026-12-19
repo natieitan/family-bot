@@ -124,7 +124,8 @@ export class Telegram {
   async sendMessage(
     chatId: number,
     text: string,
-    opts: { replyTo?: number; buttons?: InlineButton[] } = {},
+    /** `keys`: ready-made questions shown under the text box (a tap sends one); `null` takes them away. */
+    opts: { replyTo?: number; buttons?: InlineButton[]; keys?: string[] | null } = {},
   ): Promise<TgMessage> {
     const chunks = splitText(text);
     let last!: TgMessage;
@@ -138,6 +139,10 @@ export class Telegram {
           ? { reply_parameters: { message_id: opts.replyTo, allow_sending_without_reply: true } }
           : {}),
         ...(isLast && opts.buttons ? { reply_markup: { inline_keyboard: [opts.buttons] } } : {}),
+        ...(isLast && !opts.buttons && opts.keys
+          ? { reply_markup: { keyboard: opts.keys.map((text) => [{ text }]), resize_keyboard: true, is_persistent: true } }
+          : {}),
+        ...(isLast && !opts.buttons && opts.keys === null ? { reply_markup: { remove_keyboard: true } } : {}),
       });
     }
     return last;

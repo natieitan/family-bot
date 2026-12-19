@@ -73,11 +73,17 @@ export const LIMITS = {
   ingestAttempts: 8,
 };
 
+/**
+ * Questions that fit most family documents, offered as keys under the text box in Telegram.
+ * The page offers the same three (SUGGESTIONS in public/app.js): change both together.
+ */
+export const QUICK_QUESTIONS = ["מה התוכנית להיום?", "מתי אוספים היום?", "מה צריך לזכור הערב?"];
+
 export const TEXT = {
   private: "זה בוט פרטי של המשפחה. מצטרפים דרך קישור ההצטרפות שקיבלתם.",
   joined: "מחובר ✓ אפשר לשאול אותי על מה שכתוב במסמכים של המשפחה ולבקש תזכורות. ‎/help להסבר קצר.",
   alreadyJoined: "הצ'אט הזה כבר מחובר.",
-  owner: "אתם בעלי הבוט: אשלח לכאן התראות על תקלות ועל כל מי שמצטרף.\nשולחים לי כאן קובץ PDF או טקסט כדי להוסיף מסמך.\n‎/docs — המסמכים\n‎/chats — מי מחובר\n‎/revoke — לנתק ולחסום צ'אט",
+  owner: "אתם בעלי הבוט: אשלח לכאן התראות על תקלות ועל כל מי שמצטרף.\nשולחים לי כאן קובץ PDF או טקסט כדי להוסיף מסמך.\n‎/docs — המסמכים\n‎/chats — מי מחובר\n‎/revoke — לנתק ולחסום צ'אט\nבקבוצה אפשר לשלוח ‎/always כדי שאענה לכל הודעה בלי תיוג, ו‑‎/mention כדי לחזור לתיוג בלבד",
   help: [
     "אפשר לשאול אותי כל דבר שכתוב במסמכים של המשפחה, למשל: מתי אוספים היום? מה החוג מחר ומה להביא? איך עושים את שגרת הערב?",
     "אפשר גם לבקש תזכורת: תזכיר לנו מחר ב‑17:30 לצאת. או: תזכיר כל יום ב‑8:00 לתת תרופה, עם אישור.",
@@ -106,6 +112,9 @@ export const TEXT = {
   ackSaved: "נרשם ✓",
   ackUnknown: "התזכורת הזו כבר לא פעילה.",
   ownerOnly: "הפקודה הזו שמורה לבעל הבוט.",
+  groupOnly: "הפקודה הזו מיועדת לקבוצה.",
+  groupAlways: "מעכשיו אני עונה לכל הודעה בקבוצה הזו, בלי תיוג. לחזור לתיוג בלבד: ‎/mention\nאם אני לא מגיב להודעות רגילות, צריך להפוך אותי למנהל בקבוצה, כי בלי זה טלגרם לא מעביר לי אותן. כדאי לכבות לי שם את כל ההרשאות: אני לא צריך אף אחת מהן.",
+  groupMention: "חזרתי לענות בקבוצה הזו רק כשמתייגים אותי או משיבים להודעה שלי.",
   noDocs: "עוד לא הועלה מסמך.",
   docReceived: "קיבלתי את הקובץ. אני הופך אותו לדף עובדות; זה לוקח עד כמה דקות ואודיע כשיהיה מוכן.",
   docUnsupported: "אני יודע לקרוא קובצי טקסט (txt, md) וטקסט שמדביקים בעמוד הניהול.",
@@ -122,6 +131,9 @@ interface Question {
   sender: string;
   question: string;
 }
+
+/** Answers in the chat a message came from; `keys` shows or removes the ready-made questions. */
+type Reply = (body: string, extra?: { keys?: string[] | null }) => Promise<unknown>;
 
 export interface AskResult {
   ok: boolean;
@@ -353,7 +365,7 @@ export class FamilyBot extends DurableObject<Env> {
     const isGroup = msg.chat.type !== "private";
     const now = Date.now();
     const text = msg.text?.trim() ?? "";
-    const reply = (body: string) => tg.sendMessage(chatId, body, isGroup ? { replyTo: msg.message_id } : {});
+    const reply: Reply = (body, extra = {}) => tg.sendMessage(chatId, body, { ...(isGroup ? { replyTo: msg.message_id } : {}), ...extra });
 
     const command = /^\/([a-z_]+)(?:@(\w+))?(?:\s+([\s\S]*))?$/i.exec(text);
     if (command) {
@@ -374,7 +386,7 @@ export class FamilyBot extends DurableObject<Env> {
 
     let question = text;
     if (isGroup) {
-      const addressed = await this.addressedInGroup(msg);
+      const addressed = await this.addressedInGroup(msg, this.groupAlways(chatId));
       if (addressed === null) return;
       question = addressed;
     }
@@ -436,8 +448,20 @@ export class FamilyBot extends DurableObject<Env> {
       .catch((err) => log("send_failed", { chat: q.chatId, error: String(err) }));
   }
 
-  /** In a group, answer only when mentioned or replied to. Returns the question, or null to stay quiet. */
-  private async addressedInGroup(msg: TgMessage): Promise<string | null> {
+  private groupAlways(chatId: number): boolean {
+    return this.store.getSetting(`group_always:${chatId}`) === "1";
+  }
+
+  /** The ready-made questions fit wherever a plain message is answered: a private chat, or an "always" group. */
+  private quickKeys(msg: TgMessage): { keys?: string[] } {
+    return msg.chat.type === "private" || this.groupAlways(msg.chat.id) ? { keys: QUICK_QUESTIONS } : {};
+  }
+
+  /**
+   * In a group, answer only when mentioned or replied to, unless the owner switched this group to
+   * "always" (a group kept for the bot alone, D32). Returns the question, or null to stay quiet.
+   */
+  private async addressedInGroup(msg: TgMessage, always = false): Promise<string | null> {
     const text = msg.text ?? "";
     const username = (await this.botUsername()).toLowerCase();
     let question = text;
@@ -449,7 +473,7 @@ export class FamilyBot extends DurableObject<Env> {
       question = question.slice(0, e.offset) + question.slice(e.offset + e.length);
     }
     const repliedToBot = msg.reply_to_message?.from?.id === this.tg!.botId;
-    return mentioned || repliedToBot ? question.replace(/\s+/g, " ").trim() : null;
+    return mentioned || repliedToBot || always ? question.replace(/\s+/g, " ").trim() : null;
   }
 
   private async botUsername(): Promise<string> {
@@ -467,7 +491,7 @@ export class FamilyBot extends DurableObject<Env> {
     msg: TgMessage,
     name: string,
     arg: string,
-    reply: (body: string) => Promise<unknown>,
+    reply: Reply,
   ): Promise<void> {
     const chatId = msg.chat.id;
     const authorized = this.store.isAuthorized(chatId);
@@ -475,18 +499,26 @@ export class FamilyBot extends DurableObject<Env> {
     // The invite links (t.me/<bot>?start=<code> and ?startgroup=<code>) arrive as "/start <code>".
     if (name === "join" || (name === "start" && arg)) return this.onJoin(msg, arg, authorized, reply);
     if (name === "start") {
-      if (authorized) await reply(TEXT.help);
+      if (authorized) await reply(TEXT.help, this.quickKeys(msg));
       // A stranger is told once that the bot is private, then ignored.
       else if (this.store.firstContact(chatId, msg.chat.type)) await reply(TEXT.private);
       return;
     }
     if (!authorized) return;
 
-    if (name === "help") return void (await reply(TEXT.help));
+    if (name === "help") return void (await reply(TEXT.help, this.quickKeys(msg)));
     if (name === "reminders") return void (await reply(this.listReminders(chatId)));
     if (name === "forget") {
       this.store.clearHistory(chatId);
       return void (await reply(TEXT.forgot));
+    }
+    if (name === "always" || name === "mention") {
+      // The owner is known by the private chat that holds the owner's code; in Telegram that id is the person's own.
+      if (msg.from?.id === undefined || msg.from.id !== this.ownerChatId) return void (await reply(TEXT.ownerOnly));
+      if (msg.chat.type === "private") return void (await reply(TEXT.groupOnly));
+      this.store.setSetting(`group_always:${chatId}`, name === "always" ? "1" : "0");
+      log("group_mode", { chat: chatId, always: name === "always" });
+      return void (await reply(name === "always" ? TEXT.groupAlways : TEXT.groupMention, { keys: name === "always" ? QUICK_QUESTIONS : null }));
     }
     if (name === "chats" || name === "revoke" || name === "allow" || name === "docs") {
       if (chatId !== this.ownerChatId) return void (await reply(TEXT.ownerOnly));
@@ -504,7 +536,7 @@ export class FamilyBot extends DurableObject<Env> {
     }
   }
 
-  private async onJoin(msg: TgMessage, code: string, authorized: boolean, reply: (body: string) => Promise<unknown>): Promise<void> {
+  private async onJoin(msg: TgMessage, code: string, authorized: boolean, reply: Reply): Promise<void> {
     const chatId = msg.chat.id;
     const now = Date.now();
     const isPrivate = msg.chat.type === "private";
@@ -536,9 +568,9 @@ export class FamilyBot extends DurableObject<Env> {
           .sendMessage(previous, `⚠️ בעלות הבוט עברה לצ'אט אחר ("${displayName(msg.from)}") באמצעות קוד הבעלים.\nאם זה לא אתם: להחליף מיד את הסוד ADMIN_CODE ולפרוס מחדש.`)
           .catch((err) => log("owner_notify_failed", { kind: "owner_moved", error: String(err) }));
       }
-      return void (await reply(`${TEXT.joined}\n\n${TEXT.owner}`));
+      return void (await reply(`${TEXT.joined}\n\n${TEXT.owner}`, this.quickKeys(msg)));
     }
-    await reply(TEXT.joined);
+    await reply(TEXT.joined, this.quickKeys(msg));
     const owner = this.ownerChatId;
     if (owner !== undefined && owner !== chatId) {
       // Names and titles are chosen by the other side: flatten them so they cannot fake extra lines here.

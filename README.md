@@ -91,6 +91,10 @@ into text there. The page's own PDF reading uses no model and does not change. R
 4. Family group: open `https://t.me/<bot>?startgroup=<JOIN_CODE>` and pick the group. If a
    `/start@<bot> <code>` message stays visible in the group, delete it. Then in BotFather:
    `/setjoingroups` → Disable, so nobody can add the bot to other groups.
+   In a group the bot answers when mentioned or replied to. In a group kept for the bot alone, the
+   owner can send `/always` there; `/mention` goes back (D32). Telegram passes a bot every group
+   message only if it is an administrator there: promote it with every permission switched off
+   (it uses none). The owner must not post as an anonymous administrator, or the command is ignored.
 5. Other people's private chats: `https://t.me/<bot>?start=<JOIN_CODE>`. You are told about every join.
 
 Local development: copy `.dev.vars.example` to `.dev.vars`, then `npm run dev`.

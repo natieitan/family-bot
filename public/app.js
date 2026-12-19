@@ -441,6 +441,7 @@ function renderChat() {
   if (!matchMedia("(pointer: coarse)").matches) input.focus();
 }
 
+// The same three are offered in Telegram (QUICK_QUESTIONS in src/bot.ts): change both together.
 const SUGGESTIONS = ["מה התוכנית להיום?", "מתי אוספים היום?", "מה צריך לזכור הערב?"];
 
 /** The send button and the hint in the box say whether another question can go out now. */

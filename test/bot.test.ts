@@ -3,7 +3,7 @@
 
 import { env, reset, runDurableObjectAlarm, runInDurableObject, SELF } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { LIMITS, TEXT, type FamilyBot } from "../src/bot";
+import { LIMITS, QUICK_QUESTIONS, TEXT, type FamilyBot } from "../src/bot";
 import { zonedToUtc } from "../src/time";
 
 const TZ = "Asia/Jerusalem";
@@ -480,6 +480,50 @@ describe("telegram groups", () => {
 
     await post(message(chatId, "ומתי חוזרים?", { ...group(chatId), reply_to_message: { message_id: 1, date: 0, chat: { id: chatId, type: "supergroup" }, from: { id: BOT_ID, is_bot: true, first_name: "Bot" } } }));
     expect(modelCalls).toHaveLength(2);
+  });
+
+  it("answers every message in a group the owner switched to always, and only the owner can switch it (D32)", async () => {
+    const owner = await ownerChat();
+    const chatId = await joinedChat(group(nextChatId));
+    const from = (id: number) => ({ ...group(chatId), from: { id, is_bot: false, first_name: "נתי" } });
+
+    // Someone else in the group cannot switch it, and the owner cannot switch a private chat.
+    await post(message(chatId, "/always", from(owner + 5000)));
+    expect(sent(chatId).at(-1)!.body.text).toBe(TEXT.ownerOnly);
+    await post(message(chatId, "מתי ההופעה?", from(owner + 5000)));
+    expect(modelCalls).toEqual([]);
+    await post(message(owner, "/always", { from: { id: owner, is_bot: false, first_name: "נתי" } }));
+    expect(sent(owner).at(-1)!.body.text).toBe(TEXT.groupOnly);
+
+    // Until then the group gets no ready-made questions: a tap would send a message nobody answers.
+    await post(message(chatId, "/help", from(owner)));
+    expect(sent(chatId).at(-1)!.body.reply_markup).toBeUndefined();
+
+    await post(message(chatId, "/always", from(owner)));
+    expect(sent(chatId).at(-1)!.body.text).toBe(TEXT.groupAlways);
+    expect(sent(chatId).at(-1)!.body.reply_markup.keyboard).toEqual(QUICK_QUESTIONS.map((text) => [{ text }]));
+    await post(message(chatId, "מתי ההופעה?", from(owner + 5000)));
+    expect(modelCalls).toHaveLength(1);
+    expect(sent(chatId).at(-1)!.body.reply_parameters).toBeDefined();
+
+    // Another group is not affected, and the switch goes back.
+    const other = await joinedChat(group(nextChatId));
+    await post(message(other, "מתי ההופעה?", group(other)));
+    expect(modelCalls).toHaveLength(1);
+    await post(message(chatId, "/mention", from(owner)));
+    expect(sent(chatId).at(-1)!.body.text).toBe(TEXT.groupMention);
+    expect(sent(chatId).at(-1)!.body.reply_markup).toEqual({ remove_keyboard: true });
+    await post(message(chatId, "ועכשיו?", from(owner)));
+    expect(modelCalls).toHaveLength(1);
+  });
+
+  it("offers the ready-made questions in a private chat, and a tap is an ordinary question", async () => {
+    const chatId = nextChatId++;
+    await post(message(chatId, `/join ${JOIN}`));
+    expect(sent(chatId).at(-1)!.body.reply_markup).toMatchObject({ keyboard: QUICK_QUESTIONS.map((text) => [{ text }]), is_persistent: true });
+    modelCalls = [];
+    await post(message(chatId, QUICK_QUESTIONS[0]!));
+    expect(modelCalls).toHaveLength(1);
   });
 
   it("ignores a command addressed to a different bot", async () => {

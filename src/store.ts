@@ -284,6 +284,7 @@ export class Store {
     this.sql.exec("UPDATE reminders SET active = 0 WHERE chat_id = ?", chatId);
     this.sql.exec("UPDATE deliveries SET status = 'expired' WHERE chat_id = ? AND status IN ('pending', 'sent')", chatId);
     this.sql.exec("DELETE FROM messages WHERE chat_id = ?", chatId);
+    this.sql.exec("DELETE FROM settings WHERE key = ?", `group_always:${chatId}`);
     return true;
   }
 
@@ -305,6 +306,8 @@ export class Store {
     // A ban on either side wins over access on the other.
     this.sql.exec("UPDATE chats SET authorized_at = NULL WHERE chat_id = ? AND banned_at IS NOT NULL", to);
     this.sql.exec("UPDATE messages SET chat_id = ? WHERE chat_id = ?", to, from);
+    // The group's "answer every message" switch follows it to the new id.
+    this.sql.exec("UPDATE OR REPLACE settings SET key = ? WHERE key = ?", `group_always:${to}`, `group_always:${from}`);
     this.sql.exec("UPDATE reminders SET chat_id = ? WHERE chat_id = ?", to, from);
     this.sql.exec("UPDATE deliveries SET chat_id = ? WHERE chat_id = ?", to, from);
     this.sql.exec("UPDATE usage SET chat_id = ? WHERE chat_id = ?", to, from);

@@ -415,6 +415,32 @@ one-time per-person invite links, an approve-by-owner flow, or no change. He rul
 it is for now, and use the family group in Telegram, where only he handles a link. Per-person
 invite links stay an open idea, to be raised again if links are seen to travel.
 
+## D32 — A group can be switched to "answer every message" (OWNER asked, 2026-12-19)
+The owner uses a Telegram group kept for the bot alone and found tagging it in every question
+inconvenient. In a group the owner can now send `/always`, after which the bot answers every
+text message there without a mention; `/mention` goes back. Off by default, per group, and only
+the owner can switch it (recognised by the sender's id, which in Telegram equals the id of the
+private chat that holds the owner's code). The usual limits per chat and per day still apply,
+so a busy group cannot spend more than a private chat could. The switch follows a group that
+becomes a supergroup and is removed when the chat is revoked. Telegram delivers ordinary group
+messages to a bot only if it is an administrator of the group or its privacy mode is off in
+BotFather; the reply to `/always` says so, and says to switch every administrator permission
+off, since the bot uses none and whoever held its token would otherwise have them. As an
+administrator the bot is sent every message in that group, and in this mode every text message
+there goes to the model providers (within D21), which is why it is meant for a group kept for
+the bot. A group that loses access and later rejoins keeps its switch. Cost if wrong: in a general family group it would
+answer chatter, which is why it is not the default.
+Asked for in the same hour: the ready-made questions the page offers ("מה התוכנית להיום?" and
+two more) also in Telegram. They are sent as keys under the text box (a reply keyboard; a tap
+sends the question as an ordinary message) with the join confirmation, `/help` and `/always`,
+in private chats and in "always" groups only: in a group that answers on mention a tap would
+send a message nobody answers. `/mention` takes the keys away. The three questions now live in
+two places (the page and the bot), each pointing at the other.
+Review record: ciso, PASS-WITH-NITS, then PASS after the notes on administrator permissions,
+the anonymous administrator and wording were taken: only the owner can switch the mode, an
+unjoined or revoked group cannot, and the limits are unchanged. Left: tests for the switch
+following a migration and being removed on revoke.
+
 ## Not done
 - One bot for several families (today: one deployment per family; the single "family" object
   would become one object per family, with per-family codes).
