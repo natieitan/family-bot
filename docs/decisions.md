@@ -618,15 +618,45 @@ is out; a reminder request can take up to four calls, which is the case to watch
 3.1 Flash-Lite was not on the screenshot. Google's public pages give no numbers for these
 models; they say the daily count resets at midnight Pacific time and is counted per project.
 
+## D40 — Google stays as the fallback, with its free-tier terms in view (OWNER, 2026-12-20)
+D28 was ruled on two points only (age, and the EEA/UK/Switzerland rule). Research on 19.12 read
+Google's Gemini API terms for the free tier (in force since 23.3.2026) and found more that
+bears on this use: "Do not submit sensitive, confidential, or personal information to the
+Unpaid Services"; content is used to improve Google's products and human reviewers may read
+it; the service may not be used to provide medical advice. Cloudflare states that it does not
+train on Workers AI content and keeps none for standard inference. These were put to the
+owner with the two options (keep Google as the fallback, or remove the key and let the bot go
+quiet when Cloudflare is out). He ruled: keep it as the fallback. So the documents reach Google
+only when Cloudflare refuses, as the chain already orders it.
+Also learned the same day:
+- Cloudflare's allowance was back by 05:45 UTC on 20.12 (the moment it returned was not
+  measured). An open issue on Cloudflare's own documentation repository reports the same "4006"
+  refusals lasting past 00:00 UTC, with one measured recovery about 24 hours after the last
+  use; Cloudflare has not answered it. This fits D27's rolling-day reading and is not confirmed.
+- WhatsApp, read on Meta's pages on 19.12: no official way into an existing family group (the
+  Groups API is for verified official business accounts, groups the business creates, eight
+  people, no buttons); one-to-one is possible with 1,000 free replies a month per number since
+  1.10.2026, and a reminder to someone who has not written in 24 hours needs a paid template;
+  unofficial clients are against WhatsApp's terms. A consumer "Agents" feature exists in some
+  countries; whether in Israel, and whether it can send a reminder, is not known. Telegram and
+  the page remain the two ways in.
+- Several families without a login per family: researched and parked. The finding is that the
+  Telegram group can be the family (the group's id as the tenant, membership as the sign-in to
+  the page through Telegram's own identity), one object per family, and that the daily model
+  allowance, shared by all families, is what binds (two to five families). The step that
+  changes the legal picture is the second family, not the thirtieth. Nothing is built; the
+  owner's hobby, not a business. The report is the owner's, outside the repository.
+
 ## Not done
 - One bot for several families (today: one deployment per family; the single "family" object
   would become one object per family, with per-family codes).
 - Private access only while the person is a member of the family group.
 - An escalation chat for unconfirmed medicine reminders.
 - Scanned PDFs (a picture of a page has no text to read; D25).
-- Measuring when the free allowance actually returns after it is used up (D27).
+- Measuring when the free allowance actually returns after it is used up (D27; partly, D40).
 - Answering a repeated question from a short-lived store (parked by the owner, D36).
 - Keeping a question that is in flight when a deploy lands (D37, first of its "later" list).
+- Several families, each a Telegram group, with Telegram identity for the page (parked, D40).
 
 ## Open for the owner
 1. **The two codes.** `JOIN_CODE` and `ADMIN_CODE` in the Cloudflare project (README, Deploy).
