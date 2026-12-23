@@ -645,7 +645,32 @@ Also learned the same day:
   the page through Telegram's own identity), one object per family, and that the daily model
   allowance, shared by all families, is what binds (two to five families). The step that
   changes the legal picture is the second family, not the thirtieth. Nothing is built; the
-  owner's hobby, not a business. The report is the owner's, outside the repository.
+  owner's hobby, not a business. The report is under `docs/research/` (D41).
+
+## D41 — Handover state, research kept in the repository, and test dates that had expired (OWNER asked, 2026-12-23)
+The owner is moving his work to another Claude account and asked whether anything is needed.
+- The research of 19.12 (several families without a login per family, with its five sets of
+  notes, and the WhatsApp rules) lived only in the session's machine. It is now under
+  `docs/research/`. The gate's search found one sentence about the family's own circumstances;
+  it was reworded before anything reached `main`, and the rest holds no personal detail. Each
+  report opens by saying it is background and that this log rules where they differ.
+- "Open for the owner" was rewritten to the present state, and a section on what does and does
+  not move with a Claude account was added below it.
+- Found while running the checks for this: two reminder tests had been failing since the
+  evening of 19.12 (so D40's record was committed, to the working branch only, on a failing tree).
+  Their fixtures used 19.12.2026, and once that day was in the past the runtime moved an alarm
+  set for it to "now". The fixture dates are now 19 to 21.12.2037 (the same weekdays), with a
+  comment saying why. No product code changed: the bot already moves an overdue alarm to
+  "now", and the failure came from tests faking the date while the runtime's alarm uses the
+  real clock. No push to `main` was made in that time.
+- The sender's first name in the test fixtures was the owner's own (§3 wants invented names);
+  it is replaced. It remains in the history of earlier commits.
+Cost if wrong: none to the bot; the research files add about 240 KB of text to the repository.
+Review record: reviewer-critic, BLOCK, then PASS-WITH-NITS after the fixes: the block was the
+sentence above; also fixed on its findings were a dead pointer in the README, AGENTS.md's list
+of standing rulings (D28, D40), an overpromise in the section on moving, the date the tests
+began to fail, and a line at the top of each report. Two wording nits taken after the verdict
+and shown to the same reviewer.
 
 ## Not done
 - One bot for several families (today: one deployment per family; the single "family" object
@@ -659,11 +684,39 @@ Also learned the same day:
 - Several families, each a Telegram group, with Telegram identity for the page (parked, D40).
 
 ## Open for the owner
-1. **The two codes.** `JOIN_CODE` and `ADMIN_CODE` in the Cloudflare project (README, Deploy).
-   Until they exist the page is locked.
-2. **Telegram**, when reminders are wanted: a BotFather token (README).
-3. **A Google key, for a fallback that does not share Cloudflare's daily allowance (D26).**
-   Create a key in Google AI Studio (no payment method) and save it as the `GEMINI_API_KEY`
-   secret. The two points in Google's free-tier terms (18 and over; EEA, Switzerland and UK)
-   were put to the owner, who ruled on 2026-12-19 that using Google is not a problem (D28).
-   PDF on the page needs no key (D25).
+State on 2026-12-23. The two codes, the Telegram bot and the Google key are all in place and the
+bot is live on the page and in the family's Telegram group (D33).
+1. **Try a reminder on the real Telegram before trusting one for medicine (D37).** In the
+   owner's private chat: ask for a reminder in three minutes with confirmation, check
+   `/reminders`, wait for the message and press Done. Then one left unconfirmed, and a daily one
+   asked twice in other words and cancelled. Reminders have only ever run against the faked
+   Telegram of the tests.
+2. **Next fix worth building: a question in flight when a deploy lands is lost** (D37's "later"
+   list). Until then, no push while the family is asking.
+3. **Small open notes from the reviews** (D35, D37, D38): the arrival time has no age limit; the
+   late-confirmation alert has an hour and no date; the "written messages only" reply is not
+   rate-limited; the previous owner's chat keeps its command list; a failed menu call is not
+   retried.
+4. **The family code in the invite link is the weakest point** (ruled in D31; the research: D40): whoever saw the link
+   is in for good, and one phone cannot be cut off alone. Left as it is by the owner's ruling.
+5. **The bot token and webhook secret were opened in an ordinary browser window** (D38); the
+   owner was told and chose to leave it. Replacing the token is described in the README.
+6. **Parked ideas**, each with its notes: several families as Telegram groups, and WhatsApp
+   (D40; `docs/research/`); answering repeated questions from a short-lived store (D36).
+
+## Moving to another Claude account (2026-12-23)
+Everything a new session needs is in this repository: the code, this log, AGENTS.md with the
+personas and skills, and the research under `docs/research/`. A new session starts from
+AGENTS.md. What lives outside the repository and does not move by itself:
+- **The owner's own accounts** (GitHub, Cloudflare, Telegram, Google AI Studio) are not tied to
+  any Claude account. The bot keeps running, and Cloudflare keeps deploying `main`.
+- **What the old session's environment had and a new one must be given again**: access to
+  this GitHub repository, without which nothing can be done; and, only if wanted, a
+  Cloudflare API credential (used to read the bot's logs and the live settings, never to
+  deploy) and Google's model API for model tests. Without those two a new session can still
+  read, change, test and push the code. A new machine needs `npm ci` once, and Playwright for
+  the page checks. A new session's working branch may have another name: any branch other
+  than `main` deploys nothing.
+- **Not in the repository**: the family's real documents, the codes, the tokens and the live
+  address (§3). The documents live in the bot's own storage at Cloudflare.
+- **The conversation itself does not move.** What was decided in it is in this log.

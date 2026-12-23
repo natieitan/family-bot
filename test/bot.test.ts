@@ -94,7 +94,7 @@ function message(chatId: number, text: string, extra: Record<string, unknown> = 
     message: {
       message_id: nextMessageId++, date: 0, text,
       chat: { id: chatId, type: "private" },
-      from: { id: 77, is_bot: false, first_name: "נתי" },
+      from: { id: 77, is_bot: false, first_name: "יואב" },
       ...extra,
     },
   };
@@ -130,7 +130,7 @@ async function web(path: string, options: { method?: string; cookie?: string; js
   return { status: res.status, body: (await res.json()) as any, setCookie: res.headers.get("set-cookie") ?? "" };
 }
 
-async function signIn(code: string, name = "נתי"): Promise<string> {
+async function signIn(code: string, name = "יואב"): Promise<string> {
   const res = await web("/login", { json: { code, name } });
   expect(res.status).toBe(200);
   return res.setCookie.split(";")[0]!;
@@ -276,7 +276,7 @@ describe("answering in telegram", () => {
     const { model, body } = modelCalls[0]!;
     expect(model).toBe(CHAIN[0]);
     expect(body.systemInstruction.parts[0].text).toContain("Telekom Center Athens");
-    expect(body.contents.at(-1).parts[0].text).toMatch(/^\[היום יום \S+ \d{2}\.\d{2}\.\d{4}, השעה \d{2}:\d{2}\] נתי: מתי ההופעה\?$/);
+    expect(body.contents.at(-1).parts[0].text).toMatch(/^\[היום יום \S+ \d{2}\.\d{2}\.\d{4}, השעה \d{2}:\d{2}\] יואב: מתי ההופעה\?$/);
     expect(body.tools[0].functionDeclarations.map((t: any) => t.name)).toEqual(["create_reminder", "list_reminders", "cancel_reminder"]);
 
     expect(sent(chatId)).toHaveLength(1);
@@ -488,7 +488,7 @@ describe("answering in telegram", () => {
 
   it("dates a question by the moment it arrived, also when it is answered after midnight", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(zonedToUtc("2026-12-19", "23:59", TZ) + 50_000);
+    vi.setSystemTime(zonedToUtc("2037-12-19", "23:59", TZ) + 50_000);
     const first = await joinedChat();
     const second = await joinedChat();
     // The first question keeps the queue busy until the gate opens; the second waits behind it.
@@ -515,20 +515,20 @@ describe("answering in telegram", () => {
     while (!reached) await new Promise((resolve) => setTimeout(resolve, 5));
     await arrive(message(second, "מה התוכנית להיום?"));
 
-    vi.setSystemTime(zonedToUtc("2026-12-20", "00:00", TZ) + 10_000);
+    vi.setSystemTime(zonedToUtc("2037-12-20", "00:00", TZ) + 10_000);
     release();
     await working;
     await settle();
     const late = modelCalls.map((c) => c.body.contents.at(-1).parts[0].text as string).find((t) => t.endsWith("מה התוכנית להיום?"))!;
-    expect(late).toBe("[היום יום שבת 19.12.2026, השעה 23:59] נתי: מה התוכנית להיום?");
+    expect(late).toBe("[היום יום שבת 19.12.2037, השעה 23:59] יואב: מה התוכנית להיום?");
 
     // A question queued before the arrival time was kept is dated when it is answered.
     modelCalls = [];
     await runInDurableObject(bot(), async (instance: FamilyBot) => {
-      (instance as any).store.pushInbox(second, { chatId: second, messageId: 1, isGroup: false, sender: "נתי", question: "ומחר?" }, Date.now());
+      (instance as any).store.pushInbox(second, { chatId: second, messageId: 1, isGroup: false, sender: "יואב", question: "ומחר?" }, Date.now());
     });
     await settle();
-    expect(modelCalls[0]!.body.contents.at(-1).parts[0].text).toBe("[היום יום ראשון 20.12.2026, השעה 00:00] נתי: ומחר?");
+    expect(modelCalls[0]!.body.contents.at(-1).parts[0].text).toBe("[היום יום ראשון 20.12.2037, השעה 00:00] יואב: ומחר?");
   });
 
   it("keeps every fixed reply in Hebrew letters only, with no look-alike from another script", () => {
@@ -615,7 +615,7 @@ describe("telegram groups", () => {
     const text = `@${BOT_USERNAME} מתי ההופעה?`;
     await post(message(chatId, text, { ...group(chatId), entities: [{ type: "mention", offset: 0, length: BOT_USERNAME.length + 1 }] }));
     expect(modelCalls).toHaveLength(1);
-    expect(modelCalls[0]!.body.contents.at(-1).parts[0].text).toMatch(/נתי: מתי ההופעה\?$/);
+    expect(modelCalls[0]!.body.contents.at(-1).parts[0].text).toMatch(/יואב: מתי ההופעה\?$/);
     expect(sent(chatId).at(-1)!.body.reply_parameters).toBeDefined();
 
     await post(message(chatId, "ומתי חוזרים?", { ...group(chatId), reply_to_message: { message_id: 1, date: 0, chat: { id: chatId, type: "supergroup" }, from: { id: BOT_ID, is_bot: true, first_name: "Bot" } } }));
@@ -625,14 +625,14 @@ describe("telegram groups", () => {
   it("answers every message in a group the owner switched to always, and only the owner can switch it (D32)", async () => {
     const owner = await ownerChat();
     const chatId = await joinedChat(group(nextChatId));
-    const from = (id: number) => ({ ...group(chatId), from: { id, is_bot: false, first_name: "נתי" } });
+    const from = (id: number) => ({ ...group(chatId), from: { id, is_bot: false, first_name: "יואב" } });
 
     // Someone else in the group cannot switch it, and the owner cannot switch a private chat.
     await post(message(chatId, "/always", from(owner + 5000)));
     expect(sent(chatId).at(-1)!.body.text).toBe(TEXT.ownerOnly);
     await post(message(chatId, "מתי ההופעה?", from(owner + 5000)));
     expect(modelCalls).toEqual([]);
-    await post(message(owner, "/always", { from: { id: owner, is_bot: false, first_name: "נתי" } }));
+    await post(message(owner, "/always", { from: { id: owner, is_bot: false, first_name: "יואב" } }));
     expect(sent(owner).at(-1)!.body.text).toBe(TEXT.groupOnly);
 
     // Until then the group gets no ready-made questions: a tap would send a message nobody answers.
@@ -669,7 +669,7 @@ describe("telegram groups", () => {
   it("lets the owner connect a group with a bare /join, and nobody else (D35)", async () => {
     const owner = await ownerChat();
     const chatId = nextChatId++;
-    const from = (id: number) => ({ ...group(chatId), from: { id, is_bot: false, first_name: "נתי" } });
+    const from = (id: number) => ({ ...group(chatId), from: { id, is_bot: false, first_name: "יואב" } });
     await post(message(chatId, "/join", from(owner + 5000)));
     expect(sent(chatId)).toEqual([]);
     await post(message(chatId, "/join", from(owner)));
@@ -677,23 +677,23 @@ describe("telegram groups", () => {
     expect(sent(owner).at(-1)!.body.text).toContain("הקבוצה");
     // A bare /start joins nothing, and a group the owner revoked stays out until /allow.
     const quiet = nextChatId++;
-    await post(message(quiet, "/start", { chat: { id: quiet, type: "supergroup", title: "אחרת" }, from: { id: owner, is_bot: false, first_name: "נתי" } }));
-    await post(message(quiet, "מתי ההופעה?", { chat: { id: quiet, type: "supergroup", title: "אחרת" }, from: { id: owner, is_bot: false, first_name: "נתי" } }));
+    await post(message(quiet, "/start", { chat: { id: quiet, type: "supergroup", title: "אחרת" }, from: { id: owner, is_bot: false, first_name: "יואב" } }));
+    await post(message(quiet, "מתי ההופעה?", { chat: { id: quiet, type: "supergroup", title: "אחרת" }, from: { id: owner, is_bot: false, first_name: "יואב" } }));
     expect(modelCalls).toEqual([]);
-    await post(message(owner, `/revoke ${chatId}`, { from: { id: owner, is_bot: false, first_name: "נתי" } }));
+    await post(message(owner, `/revoke ${chatId}`, { from: { id: owner, is_bot: false, first_name: "יואב" } }));
     tgCalls = [];
     await post(message(chatId, "/join", from(owner)));
     expect(sent(chatId)).toEqual([]);
     // A private chat still needs the code, the owner's own included.
     const other = nextChatId++;
-    await post(message(other, "/join", { from: { id: owner, is_bot: false, first_name: "נתי" } }));
+    await post(message(other, "/join", { from: { id: owner, is_bot: false, first_name: "יואב" } }));
     expect(sent(other)).toEqual([]);
   });
 
   it("keeps the always switch when the group gets a new id, drops it on revoke, and never names the model in a group", async () => {
     const owner = await ownerChat();
     const chatId = await joinedChat(group(nextChatId));
-    const asOwner = (id: number) => ({ chat: { id, type: "supergroup", title: "משפחה" }, from: { id: owner, is_bot: false, first_name: "נתי" } });
+    const asOwner = (id: number) => ({ chat: { id, type: "supergroup", title: "משפחה" }, from: { id: owner, is_bot: false, first_name: "יואב" } });
     await post(message(chatId, "/always", asOwner(chatId)));
     await post(message(chatId, "מתי ההופעה?", asOwner(chatId)));
     expect(sent(chatId).at(-1)!.body.text).toBe("ההופעה ב‑21:00.");
@@ -704,8 +704,8 @@ describe("telegram groups", () => {
     await post(message(newId, "ומתי חוזרים?", asOwner(newId)));
     expect(modelCalls).toHaveLength(1);
 
-    await post(message(owner, `/revoke ${newId}`, { from: { id: owner, is_bot: false, first_name: "נתי" } }));
-    await post(message(owner, `/allow ${newId}`, { from: { id: owner, is_bot: false, first_name: "נתי" } }));
+    await post(message(owner, `/revoke ${newId}`, { from: { id: owner, is_bot: false, first_name: "יואב" } }));
+    await post(message(owner, `/allow ${newId}`, { from: { id: owner, is_bot: false, first_name: "יואב" } }));
     await post(message(newId, "/join", asOwner(newId)));
     modelCalls = [];
     await post(message(newId, "ועכשיו?", asOwner(newId)));
@@ -715,7 +715,7 @@ describe("telegram groups", () => {
   it("tells an always group that it reads only written messages, for a recording or a picture and nothing else", async () => {
     const owner = await ownerChat();
     const chatId = await joinedChat(group(nextChatId));
-    const from = (id: number, extra: Record<string, unknown> = {}) => ({ ...group(chatId), from: { id, is_bot: false, first_name: "נתי" }, text: undefined, ...extra });
+    const from = (id: number, extra: Record<string, unknown> = {}) => ({ ...group(chatId), from: { id, is_bot: false, first_name: "יואב" }, text: undefined, ...extra });
     const fromBot = { message_id: 1, date: 0, chat: { id: chatId, type: "supergroup" }, from: { id: BOT_ID, is_bot: true, first_name: "Bot" } };
     const media = [{ voice: { file_id: "v1" } }, { audio: { file_id: "a1" } }, { video_note: { file_id: "n1" } }, { video: { file_id: "m1" } }, { photo: [{ file_id: "p1" }] }];
 
@@ -723,7 +723,7 @@ describe("telegram groups", () => {
     for (const m of media) await post(message(chatId, "", from(owner + 5000, { ...m, reply_to_message: fromBot })));
     expect(sent(chatId)).toEqual([]);
 
-    await post(message(chatId, "/always", { ...group(chatId), from: { id: owner, is_bot: false, first_name: "נתי" } }));
+    await post(message(chatId, "/always", { ...group(chatId), from: { id: owner, is_bot: false, first_name: "יואב" } }));
     tgCalls = [];
     for (const m of media) await post(message(chatId, "", from(owner + 5000, m)));
     expect(sent(chatId).map((c) => c.body.text)).toEqual(media.map(() => TEXT.textOnly));
@@ -1113,8 +1113,11 @@ describe("the browser page", () => {
 });
 
 describe("reminders", () => {
-  const start = zonedToUtc("2026-12-19", "12:00", TZ);
-  const due = zonedToUtc("2026-12-19", "17:30", TZ);
+  // A date far ahead: an alarm set for a moment the real clock has passed is moved to "now" by the
+  // runtime, so a fixture date that slips into the past breaks these tests (it did, from the evening of 19.12.2026).
+  // 19.12.2037 is a Saturday, like the day the fixtures were first written for.
+  const start = zonedToUtc("2037-12-19", "12:00", TZ);
+  const due = zonedToUtc("2037-12-19", "17:30", TZ);
 
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date"] });
@@ -1124,7 +1127,7 @@ describe("reminders", () => {
   async function chatWithReminder(needsAck: boolean): Promise<number> {
     const chatId = await joinedChat();
     modelScript = [
-      toolCall("create_reminder", { text: "לצאת להופעה", kind: "once", date: "2026-12-19", time: "17:30", needs_ack: needsAck }),
+      toolCall("create_reminder", { text: "לצאת להופעה", kind: "once", date: "2037-12-19", time: "17:30", needs_ack: needsAck }),
       textReply("אזכיר ב‑17:30."),
     ];
     await post(message(chatId, "תזכיר לנו ב‑17:30 לצאת להופעה"));
@@ -1152,7 +1155,7 @@ describe("reminders", () => {
   it("tells the model when the requested time has passed, and stores nothing", async () => {
     const chatId = await joinedChat();
     modelScript = [
-      toolCall("create_reminder", { text: "מאוחר מדי", kind: "once", date: "2026-12-19", time: "09:00", needs_ack: false }),
+      toolCall("create_reminder", { text: "מאוחר מדי", kind: "once", date: "2037-12-19", time: "09:00", needs_ack: false }),
       textReply("השעה הזו כבר עברה."),
     ];
     await post(message(chatId, "תזכיר לי ב‑9 בבוקר"));
@@ -1173,7 +1176,7 @@ describe("reminders", () => {
   it("refuses an identical reminder, so a retry cannot double it", async () => {
     const chatId = await chatWithReminder(true);
     modelScript = [
-      toolCall("create_reminder", { text: "לצאת להופעה", kind: "once", date: "2026-12-19", time: "17:30", needs_ack: true }),
+      toolCall("create_reminder", { text: "לצאת להופעה", kind: "once", date: "2037-12-19", time: "17:30", needs_ack: true }),
       textReply("כבר קיימת."),
     ];
     await post(message(chatId, "תזכיר לנו ב‑17:30 לצאת להופעה"));
@@ -1214,12 +1217,12 @@ describe("reminders", () => {
     expect(sent(chatId).at(-1)!.body.text).toBe("אזכיר לכם ב‑17:30.");
 
     modelScript = [
-      toolCall("create_reminder", { text: "לצאת להופעה", kind: "once", date: "2026-12-19", time: "17:30", needs_ack: true }),
+      toolCall("create_reminder", { text: "לצאת להופעה", kind: "once", date: "2037-12-19", time: "17:30", needs_ack: true }),
       textReply("אזכיר ב‑17:30."),
     ];
     await post(message(chatId, "תזכיר לנו ב‑17:30 לצאת להופעה"));
     const saved = sent(chatId).at(-1)!.body.text as string;
-    expect(saved).toMatch(/^אזכיר ב‑17:30\.\n\n✓ נשמרה תזכורת #\d+ · 19\.12\.2026 ב‑17:30 · עם אישור\nלצאת להופעה$/);
+    expect(saved).toMatch(/^אזכיר ב‑17:30\.\n\n✓ נשמרה תזכורת #\d+ · 19\.12\.2037 ב‑17:30 · עם אישור\nלצאת להופעה$/);
     const id = Number(/#(\d+)/.exec(saved)![1]);
     // The same row the list shows.
     await post(message(chatId, "/reminders"));
@@ -1228,7 +1231,7 @@ describe("reminders", () => {
     modelScript = [toolCall("cancel_reminder", { id }), textReply("בוטל.")];
     modelCalls = [];
     await post(message(chatId, "תבטל את התזכורת"));
-    expect(sent(chatId).at(-1)!.body.text).toBe(`בוטל.\n\n✓ בוטלה תזכורת #${id} · 19.12.2026 ב‑17:30 · עם אישור\nלצאת להופעה`);
+    expect(sent(chatId).at(-1)!.body.text).toBe(`בוטל.\n\n✓ בוטלה תזכורת #${id} · 19.12.2037 ב‑17:30 · עם אישור\nלצאת להופעה`);
     // The model saw its own earlier reply, without the line the server added to it.
     const seen = JSON.stringify(modelCalls[0]!.body.contents);
     expect(seen).toContain("אזכיר ב‑17:30.");
@@ -1371,7 +1374,7 @@ describe("reminders", () => {
     expect(sent(owner).map((c) => c.body.text)).toEqual([expect.stringContaining("לא אושרה אחרי")]);
 
     tgCalls = [];
-    vi.setSystemTime(zonedToUtc("2026-12-19", "19:05", TZ));
+    vi.setSystemTime(zonedToUtc("2037-12-19", "19:05", TZ));
     const pressed = { id: "late1", from: { id: 78, is_bot: false, first_name: "יעל\nשורה" }, data, message: { message_id: ids.at(-1), date: 0, chat: { id: chatId, type: "private" } } };
     await post({ callback_query: pressed });
     expect(tgCalls.find((c) => c.method === "answerCallbackQuery")!.body.text).toBe(TEXT.ackSaved);
@@ -1388,7 +1391,7 @@ describe("reminders", () => {
   it("does not write to the owner about a late Done in the owner's own chat, or about one given in time", async () => {
     const owner = await ownerChat();
     modelScript = [
-      toolCall("create_reminder", { text: "לצאת להופעה", kind: "once", date: "2026-12-19", time: "17:30", needs_ack: true }),
+      toolCall("create_reminder", { text: "לצאת להופעה", kind: "once", date: "2037-12-19", time: "17:30", needs_ack: true }),
       textReply("אזכיר ב‑17:30."),
     ];
     await post(message(owner, "תזכיר לי ב‑17:30 לצאת להופעה"));
@@ -1396,16 +1399,16 @@ describe("reminders", () => {
     const ids = await runToUnconfirmed(owner);
     const data = sent(owner).at(-1)!.body.reply_markup.inline_keyboard[0][0].callback_data;
     tgCalls = [];
-    await post({ callback_query: { id: "own1", from: { id: owner, is_bot: false, first_name: "נתי" }, data, message: { message_id: ids[0], date: 0, chat: { id: owner, type: "private" } } } });
+    await post({ callback_query: { id: "own1", from: { id: owner, is_bot: false, first_name: "יואב" }, data, message: { message_id: ids[0], date: 0, chat: { id: owner, type: "private" } } } });
     expect(tgCalls.find((c) => c.method === "answerCallbackQuery")!.body.text).toBe(TEXT.ackSaved);
     expect(sent(owner)).toEqual([]);
 
     // Confirmed in time, in someone else's chat: nothing to correct.
     vi.setSystemTime(start);
     const chatId = await joinedChat();
-    modelScript = [toolCall("create_reminder", { text: "ויטמין", kind: "once", date: "2026-12-20", time: "08:00", needs_ack: true }), textReply("בסדר.")];
+    modelScript = [toolCall("create_reminder", { text: "ויטמין", kind: "once", date: "2037-12-20", time: "08:00", needs_ack: true }), textReply("בסדר.")];
     await post(message(chatId, "תזכיר מחר ב‑8 ויטמין"));
-    vi.setSystemTime(zonedToUtc("2026-12-20", "08:00", TZ));
+    vi.setSystemTime(zonedToUtc("2037-12-20", "08:00", TZ));
     await bot().tick();
     const prompt = sent(chatId).at(-1)!.body;
     tgCalls = [];
@@ -1417,9 +1420,9 @@ describe("reminders", () => {
   it("names the group, by its title on one line, when a reminder could not be sent to it", async () => {
     const owner = await ownerChat();
     const chatId = nextChatId++;
-    const inGroup = { chat: { id: chatId, type: "supergroup", title: "סבא\nוסבתא" }, from: { id: owner, is_bot: false, first_name: "נתי" } };
+    const inGroup = { chat: { id: chatId, type: "supergroup", title: "סבא\nוסבתא" }, from: { id: owner, is_bot: false, first_name: "יואב" } };
     await post(message(chatId, "/join", inGroup));
-    modelScript = [toolCall("create_reminder", { text: "ויטמין", kind: "once", date: "2026-12-19", time: "17:30", needs_ack: false }), textReply("בסדר.")];
+    modelScript = [toolCall("create_reminder", { text: "ויטמין", kind: "once", date: "2037-12-19", time: "17:30", needs_ack: false }), textReply("בסדר.")];
     await post(message(chatId, `@${BOT_USERNAME} תזכיר ב‑17:30 ויטמין`, { ...inGroup, entities: [{ type: "mention", offset: 0, length: BOT_USERNAME.length + 1 }] }));
     tgCalls = [];
     tgFail = (method, body) => (method === "sendMessage" && body.chat_id === chatId ? Response.json({ ok: false, description: "Forbidden: bot was kicked" }, { status: 403 }) : undefined);
@@ -1546,7 +1549,7 @@ describe("reminders", () => {
     modelScript = [toolCall("create_reminder", { text: "ויטמין", kind: "daily", time: "08:00", needs_ack: false }), textReply("בסדר.")];
     await post(message(chatId, "תזכיר כל יום ב‑8 ויטמין"));
     tgCalls = [];
-    for (const day of ["2026-12-20", "2026-12-21"]) {
+    for (const day of ["2037-12-20", "2037-12-21"]) {
       vi.setSystemTime(zonedToUtc(day, "08:00", TZ) + 500);
       await bot().tick();
     }
@@ -1556,7 +1559,7 @@ describe("reminders", () => {
   it("lists and cancels through the commands and tools", async () => {
     const chatId = await chatWithReminder(true);
     await post(message(chatId, "/reminders"));
-    expect(sent(chatId)[0]!.body.text).toMatch(/^#\d+ · 19\.12\.2026 ב‑17:30 · עם אישור\nלצאת להופעה$/);
+    expect(sent(chatId)[0]!.body.text).toMatch(/^#\d+ · 19\.12\.2037 ב‑17:30 · עם אישור\nלצאת להופעה$/);
     const id = Number(/#(\d+)/.exec(sent(chatId)[0]!.body.text)![1]);
 
     modelScript = [toolCall("cancel_reminder", { id }), textReply("בוטל.")];

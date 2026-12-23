@@ -35,6 +35,7 @@ Product rules (never violate):
     public/           the page, no build step: index.html, app.js, app.css, _headers
     test/             vitest in the Workers runtime; Telegram and the models are faked
     scripts/          helpers run by hand · docs/decisions.md the decision log (§7)
+    docs/research/    dated research reports and their notes; background, never rules
     wrangler.jsonc    Cloudflare config: bindings, the engine chains, the timezone
     .github/workflows/ci.yml   tests only; Cloudflare itself deploys `main`
     .claude/agents/   the personas (§5) · .claude/skills/ the skills (§12)
@@ -117,8 +118,8 @@ wrangler.jsonc, the workflow. One line there outranks a large CSS diff.
 
 ## 6. The push rule
 
-`main` is the release: Cloudflare builds and deploys every push to it. The
-working branch (`claude/initial-build`) deploys nothing.
+`main` is the release: Cloudflare builds and deploys every push to it. Any
+other branch deploys nothing (the working branch so far: `claude/initial-build`).
 
 A push to `main` needs all three:
 1. the checks in §4 green on exactly what is pushed;
@@ -187,7 +188,8 @@ A persona can also be named in the request; a skill is forced with
 - Free tiers only, and no payment method on any service, so outside abuse
   cannot cost money (D4). A step that needs one is refused and reported.
 - The product rules in §1 (D15, D20), and the access-code length (D5).
-- These documents may go to free model tiers, Google's included (D21).
+- These documents may go to free model tiers, Google's included (D21, D28), Google as
+  the fallback only, with its free-tier terms put to him first (D40).
 - Deploying outside §6's flow (a dashboard deploy, a rollback, `wrangler
   deploy`), spending, deleting data and anything in a dashboard are his.
 

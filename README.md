@@ -78,7 +78,7 @@ A `GEMINI_API_KEY` secret (Google AI Studio, no payment method) is optional. Add
 on two things: any question the first model does not answer goes to Google's free tier with
 every active document in the request, and a PDF sent in the owner's Telegram chat is rewritten
 into text there. The page's own PDF reading uses no model and does not change. Read
-`docs/decisions.md` D8, D21 and D26, and "Open for the owner" there, before adding it.
+`docs/decisions.md` D8, D21, D26, D28 and D40 before adding it.
 
 ### Adding Telegram (for reminders and the family group)
 
